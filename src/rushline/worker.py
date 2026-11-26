@@ -24,6 +24,7 @@ from rushline.db import create_engine
 from rushline.observability import configure_logging
 from rushline.outbox import RedisStreamPublisher
 from rushline.payments import PaymentClient, PaymentRejected, PaymentUnknown
+from rushline.queue import make_queue
 
 log = logging.getLogger("rushline.worker")
 
@@ -174,7 +175,7 @@ async def run(stop: asyncio.Event, settings: Settings | None = None) -> None:
     engine = create_engine(settings)
     redis = Redis.from_url(settings.redis_url, socket_timeout=2, socket_connect_timeout=2)
     payments = PaymentClient(settings.payment_url, settings.payment_timeout_seconds)
-    publisher = RedisStreamPublisher(redis)
+    publisher = RedisStreamPublisher(redis, make_queue(settings, redis))
     log.info("worker started")
     try:
         while not stop.is_set():

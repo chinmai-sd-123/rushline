@@ -50,3 +50,7 @@ class Settings(BaseSettings):
     embedding_model: str = "text-embedding-3-small"
     api_url: str = "http://localhost:8000"  # the agent and MCP server call the REST API
     mcp_token: SecretStr | None = None  # per-user token for the MCP server
+    # Phase 3 (cloud). Unset locally: the queue is a Redis stream and tracing is off.
+    sqs_queue_url: str | None = None
+    otel_enabled: bool = False  # exporter settings come from the standard OTEL_* variables
+    service_name: str = "rushline-api"

@@ -8,7 +8,7 @@ from redis.asyncio import Redis
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from rushline.queue import JobQueue
+from rushline.queue import JobQueue, Queue
 
 STREAM = "rushline:events"
 STREAM_MAX_LEN = 10_000  # approximate cap so the stream can't grow forever
@@ -22,12 +22,12 @@ async def add(conn: AsyncConnection, event_type: str, payload: dict) -> None:
 
 
 class RedisStreamPublisher:
-    """Local stand-in for SQS. Agent run events (run.*) go to the job queue the agent
-    workers consume. Everything else goes to the events stream."""
+    """Agent run events (run.*) go to the job queue the agent workers consume (SQS in AWS,
+    a Redis stream locally). Everything else goes to the events stream."""
 
-    def __init__(self, redis: Redis):
+    def __init__(self, redis: Redis, jobs: Queue | None = None):
         self.redis = redis
-        self.jobs = JobQueue(redis)
+        self.jobs = jobs or JobQueue(redis)
 
     async def publish(self, event_id: int, event_type: str, payload: dict) -> None:
         if event_type.startswith("run."):
