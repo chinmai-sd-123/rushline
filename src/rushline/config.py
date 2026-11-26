@@ -12,6 +12,9 @@ class Settings(BaseSettings):
     )
 
     database_url: str
+    # In AWS the password lives in Secrets Manager and arrives on its own; it replaces
+    # whatever password the URL has.
+    database_password: SecretStr | None = None
     redis_url: str
     hold_ttl_seconds: int = Field(default=600, gt=0)
     max_seats_per_hold: int = Field(default=6, gt=0)
@@ -54,3 +57,12 @@ class Settings(BaseSettings):
     sqs_queue_url: str | None = None
     otel_enabled: bool = False  # exporter settings come from the standard OTEL_* variables
     service_name: str = "rushline-api"
+
+    def sqlalchemy_url(self) -> str:
+        """The database URL with the separate password (if any) filled in."""
+        if self.database_password is None:
+            return self.database_url
+        from sqlalchemy.engine import make_url
+
+        url = make_url(self.database_url).set(password=self.database_password.get_secret_value())
+        return url.render_as_string(hide_password=False)

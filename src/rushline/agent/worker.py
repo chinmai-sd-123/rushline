@@ -165,7 +165,7 @@ async def _emit_update(redis: Redis, run_id: int, node: str, data: Any) -> None:
 
 def checkpoint_url(settings: Settings) -> str:
     """psycopg URL with search_path=agent, so LangGraph's tables live in the agent schema."""
-    url = settings.agent_database_url or settings.database_url
+    url = settings.agent_database_url or settings.sqlalchemy_url()
     return url.replace("+asyncpg", "") + "?options=-csearch_path%3Dagent"
 
 

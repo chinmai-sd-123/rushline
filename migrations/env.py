@@ -13,7 +13,7 @@ from rushline.config import Settings
 config = context.config
 
 
-config.set_main_option("sqlalchemy.url", Settings().database_url.replace("%", "%%"))
+config.set_main_option("sqlalchemy.url", Settings().sqlalchemy_url().replace("%", "%%"))
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.
