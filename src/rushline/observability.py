@@ -9,6 +9,8 @@ import uuid
 from contextvars import ContextVar
 from datetime import UTC, datetime
 
+from rushline.telemetry import current_trace_id
+
 request_id_var: ContextVar[str] = ContextVar("request_id", default="-")
 access_log = logging.getLogger("rushline.access")
 error_log = logging.getLogger("rushline.errors")
@@ -25,6 +27,7 @@ class JsonFormatter(logging.Formatter):
             "logger": record.name,
             "msg": record.getMessage(),
             "request_id": getattr(record, "request_id", "-"),
+            "trace_id": getattr(record, "trace_id", None),
             **getattr(record, "fields", {}),
         }
         if record.exc_info:
@@ -39,6 +42,7 @@ def _record_with_request_id(*args, **kwargs) -> logging.LogRecord:
     # Stamp the id when the record is created, not when it's formatted later.
     record = _base_factory(*args, **kwargs)
     record.request_id = request_id_var.get()
+    record.trace_id = current_trace_id()  # links a log line to its trace
     return record
 
 

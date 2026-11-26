@@ -15,6 +15,8 @@ from typing import Protocol
 from redis.asyncio import Redis
 from redis.exceptions import RedisError
 
+from rushline.telemetry import tracer
+
 log = logging.getLogger(__name__)
 
 # USD per 1M tokens (input, output), from OpenAI's published prices when this was written.
@@ -123,15 +125,20 @@ class Gateway:
         await self._check_budget(user_id)
         errors = []
         for model in self.route(messages):
-            try:
-                reply = await asyncio.wait_for(
-                    self.provider.chat(model, messages, tools), self.timeout
-                )
-            except Exception as exc:  # timeouts, rate limits, 5xx: try the next model
-                errors.append(f"{model}: {type(exc).__name__}")
-                log.warning("llm call failed, falling back", extra={"fields": {"model": model}})
-                continue
-            reply.cost_usd = cost_usd(reply.model, reply.tokens_in, reply.tokens_out)
+            with tracer.start_as_current_span("llm chat") as span:
+                span.set_attribute("gen_ai.request.model", model)
+                try:
+                    reply = await asyncio.wait_for(
+                        self.provider.chat(model, messages, tools), self.timeout
+                    )
+                except Exception as exc:  # timeouts, rate limits, 5xx: try the next model
+                    errors.append(f"{model}: {type(exc).__name__}")
+                    span.set_attribute("error.type", type(exc).__name__)
+                    log.warning("llm call failed, falling back", extra={"fields": {"model": model}})
+                    continue
+                reply.cost_usd = cost_usd(reply.model, reply.tokens_in, reply.tokens_out)
+                span.set_attribute("gen_ai.usage.input_tokens", reply.tokens_in)
+                span.set_attribute("gen_ai.usage.output_tokens", reply.tokens_out)
             await self._charge(user_id, reply.tokens_in + reply.tokens_out)
             return reply
         raise LLMUnavailable("; ".join(errors))

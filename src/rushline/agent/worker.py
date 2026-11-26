@@ -18,13 +18,15 @@ import httpx2
 from langgraph.types import Command
 from redis.asyncio import Redis
 
+from rushline import telemetry
 from rushline.agent.gateway import FakeProvider, Gateway, LLMReply, OpenAIProvider
 from rushline.agent.graph import build_graph
 from rushline.agent.tools import ApiClient
 from rushline.auth import create_token
 from rushline.config import Settings
 from rushline.observability import configure_logging
-from rushline.queue import Job, JobQueue
+from rushline.queue import Job, Queue, make_queue
+from rushline.telemetry import tracer
 
 log = logging.getLogger("rushline.agent")
 
@@ -73,6 +75,24 @@ async def handle(
         settings, user_id, "agent", run_id=run_id, ttl_seconds=AGENT_TOKEN_TTL_SECONDS
     )
     api = ApiClient(settings.api_url, token, key_prefix=f"run{run_id}", transport=api_transport)
+    attributes = {"rushline.run_id": run_id, "rushline.job": job.type}
+    try:
+        with tracer.start_as_current_span("agent run", attributes=attributes):
+            await _handle(job, settings, gateway, redis, checkpointer, api, run_id, user_id)
+    finally:
+        await api.aclose()
+
+
+async def _handle(
+    job: Job,
+    settings: Settings,
+    gateway: Gateway,
+    redis: Redis,
+    checkpointer,
+    api: ApiClient,
+    run_id: int,
+    user_id: int,
+) -> None:
     try:
         run = (await api.call("GET", f"/runs/{run_id}"))["body"]
         graph = build_graph(
@@ -127,8 +147,6 @@ async def handle(
             "PATCH", f"/runs/{run_id}", json_body={"status": "failed", "output": message}
         )
         await emit(redis, run_id, "run.failed", {"output": message})
-    finally:
-        await api.aclose()
 
 
 async def _emit_update(redis: Redis, run_id: int, node: str, data: Any) -> None:
@@ -155,8 +173,9 @@ async def run(stop: asyncio.Event, settings: Settings | None = None) -> None:
     from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
     settings = settings or Settings()
+    telemetry.configure(settings.model_copy(update={"service_name": "rushline-agent"}))
     redis = Redis.from_url(settings.redis_url, socket_timeout=10)
-    queue = JobQueue(redis, settings.agent_job_visibility_seconds)
+    queue = make_queue(settings, redis)
     await queue.ensure_group()
     gateway = make_gateway(settings, redis)
     consumer = f"{socket.gethostname()}-{id(stop)}"
@@ -177,7 +196,7 @@ async def run(stop: asyncio.Event, settings: Settings | None = None) -> None:
     log.info("agent worker stopped")
 
 
-async def _keep_alive(queue: JobQueue, consumer: str, job: Job, settings: Settings) -> None:
+async def _keep_alive(queue: Queue, consumer: str, job: Job, settings: Settings) -> None:
     while True:  # long runs keep their job, so it isn't redelivered while still running
         await asyncio.sleep(settings.agent_job_visibility_seconds / 3)
         await queue.keep_alive(consumer, job)

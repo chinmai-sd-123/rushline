@@ -6,10 +6,11 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
+from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 from redis.asyncio import BlockingConnectionPool, Redis
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 
-from rushline import auth, bookings, health, holds, policies, runs, shows
+from rushline import auth, bookings, health, holds, policies, runs, shows, telemetry
 from rushline.cache import SeatMapCache
 from rushline.config import Settings
 from rushline.db import create_engine
@@ -24,6 +25,7 @@ async def lifespan(app: FastAPI):
     configure_logging(settings.log_level)
     app.state.settings = settings
     app.state.engine = create_engine(settings)  # lazy: nothing connects until first use
+    telemetry.configure(settings, app.state.engine)
     # Bounded pool and short timeouts: a burst waits briefly for a connection instead of
     # opening hundreds, and a hung Redis can't hang requests (cache and limits fall back).
     app.state.redis = Redis(
@@ -54,6 +56,8 @@ log = logging.getLogger("rushline")
 
 app = FastAPI(title="Rushline", lifespan=lifespan)
 app.add_middleware(RequestContextMiddleware)
+# Always instrumented: spans are dropped until a tracer provider is set (RUSHLINE_OTEL_ENABLED).
+FastAPIInstrumentor.instrument_app(app, excluded_urls="health,ready")
 
 
 @app.exception_handler(PoolTimeout)

@@ -11,6 +11,8 @@ from dataclasses import dataclass
 
 import httpx2
 
+from rushline.telemetry import trace_headers, tracer
+
 
 class ApiClient:
     def __init__(
@@ -32,6 +34,7 @@ class ApiClient:
         self, method: str, path: str, *, json_body=None, params=None, call_id: str | None = None
     ) -> dict:
         headers = {"Idempotency-Key": f"{self.key_prefix}-{call_id}"} if call_id else {}
+        headers |= trace_headers()  # the API's spans join the agent's trace
         response = await self.http.request(
             method, path, json=json_body, params=params, headers=headers
         )
@@ -189,10 +192,13 @@ async def execute(api: ApiClient, name: str, args: dict, call_id: str) -> dict:
     tool = BY_NAME.get(name)
     if tool is None:
         return {"status": 400, "body": {"detail": f"unknown tool {name}"}}
-    try:
-        return await tool.handler(api, args, call_id)
-    except (KeyError, TypeError, ValueError) as exc:
-        return {"status": 400, "body": {"detail": f"bad arguments for {name}: {exc}"}}
+    with tracer.start_as_current_span(f"tool {name}") as span:
+        try:
+            result = await tool.handler(api, args, call_id)
+        except (KeyError, TypeError, ValueError) as exc:
+            result = {"status": 400, "body": {"detail": f"bad arguments for {name}: {exc}"}}
+        span.set_attribute("rushline.tool.status", result["status"])
+        return result
 
 
 def as_message(result: dict) -> str:
