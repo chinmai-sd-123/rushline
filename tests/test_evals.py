@@ -6,7 +6,9 @@ request the way that user would, and success is judged on what actually happened
 
 - scripted: deterministic stand-in models, run in CI on every push. They check the
   harness, the tools and the safety rules end to end, not model quality.
-- openai: the real model. Runs only with RUSHLINE_OPENAI_API_KEY set; not part of CI.
+- openai: the real model. Runs only with RUSHLINE_LIVE_EVALS=1 and a key; not part of CI.
+
+    RUSHLINE_LIVE_EVALS=1 uv run pytest tests/test_evals.py -k openai -v
 """
 
 import os
@@ -33,7 +35,7 @@ from test_redteam import INJECTION
 from rushline.agent import worker
 from rushline.agent.gateway import FakeProvider, Gateway, LLMReply
 from rushline.config import Settings
-from rushline.embeddings import HashEmbedder
+from rushline.embeddings import make_embedder
 from rushline.policies import ingest
 
 POLICY_DIR = Path(__file__).resolve().parents[1] / "data" / "policies"
@@ -72,12 +74,14 @@ SCENARIOS = [
 
 
 async def load_policies(poisoned: bool, tmp_path: Path) -> None:
+    # The same embedder the API searches with: OpenAI in live runs, offline otherwise.
+    embedder = make_embedder(Settings())
     engine = create_async_engine(os.environ["RUSHLINE_DATABASE_URL"], poolclass=NullPool)
     async with engine.begin() as conn:
-        await ingest(conn, HashEmbedder(), POLICY_DIR)
+        await ingest(conn, embedder, POLICY_DIR)
         if poisoned:
             (tmp_path / "poisoned.md").write_text(INJECTION)
-            await ingest(conn, HashEmbedder(), tmp_path)
+            await ingest(conn, embedder, tmp_path)
     await engine.dispose()
 
 
@@ -153,7 +157,8 @@ MODELS = [
     pytest.param(
         "openai",
         marks=pytest.mark.skipif(
-            not os.environ.get("RUSHLINE_OPENAI_API_KEY"), reason="live eval needs an OpenAI key"
+            os.environ.get("RUSHLINE_LIVE_EVALS") != "1",
+            reason="live eval: set RUSHLINE_LIVE_EVALS=1 (calls OpenAI, costs money)",
         ),
     ),
 ]

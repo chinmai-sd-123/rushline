@@ -1,6 +1,6 @@
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -58,6 +58,12 @@ class Settings(BaseSettings):
     sqs_queue_url: str | None = None
     otel_enabled: bool = False  # exporter settings come from the standard OTEL_* variables
     service_name: str = "rushline-api"
+
+    @field_validator("openai_api_key", mode="before")
+    @classmethod
+    def blank_key_means_none(cls, value):
+        """An empty key (e.g. RUSHLINE_OPENAI_API_KEY=) means offline, not a broken key."""
+        return None if value in ("", None) else value
 
     def sqlalchemy_url(self) -> str:
         """The database URL with the separate password (if any) filled in."""

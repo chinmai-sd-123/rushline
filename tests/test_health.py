@@ -29,3 +29,10 @@ def test_separate_database_password_replaces_the_one_in_the_url():
     assert settings.sqlalchemy_url() == (
         "postgresql+asyncpg://app:s3cret%2Fwith%40chars@db.internal:5432/rushline"
     )
+
+
+def test_tests_run_offline_even_with_a_key_in_env_file():
+    from rushline.config import Settings
+
+    assert Settings().openai_api_key is None  # conftest blanks it unless RUSHLINE_LIVE_EVALS=1
+    assert Settings(openai_api_key="").openai_api_key is None

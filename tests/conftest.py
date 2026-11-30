@@ -34,6 +34,11 @@ ROOT = Path(__file__).resolve().parents[1]
 # Configure the app for tests before any test imports it.
 os.environ.setdefault("RUSHLINE_JWT_SECRET", "test-only-secret-that-is-at-least-32-chars")
 os.environ["RUSHLINE_ENABLE_DEV_LOGIN"] = "true"
+# Tests run offline (no cost, deterministic) even when .env has an OpenAI key.
+# Opt in to calling the real model with RUSHLINE_LIVE_EVALS=1.
+LIVE_EVALS = os.environ.get("RUSHLINE_LIVE_EVALS") == "1"
+if not LIVE_EVALS:
+    os.environ["RUSHLINE_OPENAI_API_KEY"] = ""
 os.environ["RUSHLINE_PAYMENT_TIMEOUT_SECONDS"] = "0.3"  # mock faults hang for 5s
 os.environ["RUSHLINE_CAPTURE_RETRY_AFTER_SECONDS"] = "0"
 _base_url = make_url(Settings().database_url)

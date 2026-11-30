@@ -84,6 +84,7 @@ uv run ruff check . && uv run ruff format --check .
 uv run python bench/holds.py --trials 5        # locking strategies
 uv run python bench/payments.py --timeout-rate 0.1
 uv run python bench/plans.py                   # query plans on 500k seats
+RUSHLINE_LIVE_EVALS=1 uv run pytest tests/test_evals.py -k openai -v   # real model (costs money)
 ```
 
 **The tests use real Postgres, never SQLite,** because locking behaviour is the point. Race tests pause every racer at the worst moment, so they fail on any machine if a strategy is unsafe. The agent is tested end to end with scripted models, and with OpenAI when a key is set.
