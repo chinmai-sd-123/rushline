@@ -114,6 +114,28 @@ async def post_message(
     return RunQueued(run_id=run_id)
 
 
+@router.get("/conversations/{conversation_id}/runs")
+async def conversation_runs(
+    conversation_id: int,
+    principal: Annotated[Principal, Depends(user_only)],
+    conn: Annotated[AsyncConnection, Depends(get_conn)],
+) -> list[RunOut]:
+    """The conversation so far, oldest first: lets the chat page survive a reload."""
+    owner = await conn.scalar(
+        text("SELECT user_id FROM conversations WHERE id = :id"), {"id": conversation_id}
+    )
+    if owner != principal.user_id:
+        raise HTTPException(404, "conversation not found")
+    rows = await conn.execute(
+        text(f"""
+            SELECT {RUN_COLUMNS} FROM agent_runs
+            WHERE conversation_id = :id ORDER BY id LIMIT 200
+        """),
+        {"id": conversation_id},
+    )
+    return [RunOut(**row._mapping) for row in rows]
+
+
 def _check_run_access(principal: Principal, run_id: int) -> None:
     if principal.actor == "agent" and principal.run_id != run_id:
         raise HTTPException(403, "agent token is for another run")

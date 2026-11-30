@@ -20,7 +20,14 @@ from redis.asyncio import Redis
 from sqlalchemy.engine import make_url
 
 from rushline import telemetry
-from rushline.agent.gateway import FakeProvider, Gateway, LLMReply, OpenAIProvider
+from rushline.agent.gateway import (
+    BudgetExceeded,
+    FakeProvider,
+    Gateway,
+    LLMReply,
+    LLMUnavailable,
+    OpenAIProvider,
+)
 from rushline.agent.graph import build_graph
 from rushline.agent.tools import ApiClient
 from rushline.auth import create_token
@@ -68,6 +75,19 @@ class RunStream:
 
     async def discard(self) -> None:
         await emit(self.redis, self.run_id, "draft.discard", {})
+
+
+def failure_message(exc: Exception) -> str:
+    """What the user reads when a run fails. The exception itself goes to the log only."""
+    if isinstance(exc, BudgetExceeded):
+        return (
+            "You've reached today's assistant limit, so I can't continue right now. It resets "
+            "at 5:30 am IST. Your bookings aren't affected, and seats on hold are released "
+            "when the hold expires."
+        )
+    if isinstance(exc, LLMUnavailable):
+        return "The AI service isn't responding right now. Please try again in a minute."
+    return "Something went wrong on my side. Please try again."
 
 
 def make_gateway(settings: Settings, redis: Redis | None) -> Gateway:
@@ -166,7 +186,7 @@ async def _handle(
         await emit(redis, run_id, "run.completed", {"output": answer})
     except Exception as exc:
         log.exception("run failed", extra={"fields": {"run_id": run_id}})
-        message = f"The agent couldn't finish: {type(exc).__name__}."
+        message = failure_message(exc)
         await api.call(
             "PATCH", f"/runs/{run_id}", json_body={"status": "failed", "output": message}
         )

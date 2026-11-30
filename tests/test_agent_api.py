@@ -234,3 +234,15 @@ def test_agent_role_can_log_in_and_only_reach_the_agent_schema(db, monkeypatch):
         return denied
 
     assert asyncio.run(as_agent()) is True
+
+
+def test_conversation_runs_survive_a_reload_for_the_owner_only(client, auth):
+    run_id = start_run(client, auth)
+    [conversation] = query("SELECT conversation_id FROM agent_runs WHERE id = :id", id=run_id)[0]
+
+    runs = client.get(f"/conversations/{conversation}/runs", headers=auth()).json()
+
+    assert [(r["run_id"], r["input"], r["status"]) for r in runs] == [
+        (run_id, "book 2 seats", "queued")
+    ]
+    assert client.get(f"/conversations/{conversation}/runs", headers=auth(2)).status_code == 404

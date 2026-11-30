@@ -169,3 +169,19 @@ async def test_checkpoints_live_in_the_agent_schema(env):
     }
     assert tables == {"agent"}
     assert (await run_status(client, settings, run_id))["status"] == "waiting_approval"
+
+
+@pytest.mark.anyio
+async def test_a_used_up_budget_fails_with_a_message_a_user_understands(env):
+    settings, redis, client = env
+    gateway = Gateway(FakeProvider(booking_model), ["fake"], redis, 1, 5)  # 1 token a day
+    await redis.set(gateway._budget_key(1), 5)  # already used today
+    run_id, _ = await start_run(client, settings)
+
+    await worker.handle(await last_outbox_job(), settings, gateway, redis, InMemorySaver())
+
+    run = await run_status(client, settings, run_id)
+    assert run["status"] == "failed"
+    assert run["output"].startswith("You've reached today's assistant limit")
+    assert "BudgetExceeded" not in run["output"]
+    assert run["tokens_in"] == 0  # refused before any model call

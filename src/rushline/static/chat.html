@@ -231,7 +231,10 @@ const state = { token: null, user: null, conversation: null, busy: false };
 
 // ---------- session (per tab; the page works without storage) ----------
 const SESSION_KEY = "rushline.session";
-const saveSession = () => { try { sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: state.token, user: state.user })); } catch {} };
+const saveSession = () => {
+  const { token, user, conversation } = state;
+  try { sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token, user, conversation })); } catch {}
+};
 const clearSession = () => { try { sessionStorage.removeItem(SESSION_KEY); } catch {} };
 const loadSession = () => { try { return JSON.parse(sessionStorage.getItem(SESSION_KEY)); } catch { return null; } };
 
@@ -331,7 +334,23 @@ async function enterChat() {
   $("who").textContent = state.user.email;
   $("signin").hidden = true;
   $("app").hidden = false;
-  await newChat();
+  if (state.conversation) await restoreChat(); else await newChat();
+}
+
+// After a reload: rebuild the thread from the server. A run that's still going (or waiting
+// for approval) is followed again from its first event, which also brings back its card.
+async function restoreChat() {
+  const r = await api(`/conversations/${state.conversation}/runs`);
+  const runs = r.ok ? await r.json() : [];
+  if (!runs.length) return newChat();
+  $("thread").replaceChildren();
+  setBusy(false);
+  for (const run of runs) {
+    addMessage("user", run.input);
+    if (run.status === "completed" || run.status === "failed") addMessage("agent", run.output || "Done.");
+    else { setBusy(true); follow(run.run_id, null, newSteps()); }
+  }
+  scrollDown(true);
 }
 
 function signOut(message = "") {
@@ -347,6 +366,7 @@ $("sign-out").onclick = () => signOut();
 async function newChat() {
   const r = await api("/conversations", { method: "POST" });
   state.conversation = (await r.json()).conversation_id;
+  saveSession();
   const empty = el("div", "empty");
   empty.append(el("h2", null, `Hi ${state.user.name}, where to?`),
                el("p", null, "Find a show, pick seats, or ask about venue rules."));
