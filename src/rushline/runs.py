@@ -316,6 +316,24 @@ async def decide_approval(
             )
         ).one_or_none()
         if row is not None:
+            if not approved:  # the user said no to paying for these seats: free them now,
+                # in the backend, instead of trusting the model to release the hold.
+                released = await conn.scalar(
+                    text("""
+                        UPDATE holds SET status = 'released'
+                        WHERE id = :hold_id AND user_id = :user_id AND status = 'active'
+                        RETURNING id
+                    """),
+                    {"hold_id": row.hold_id, "user_id": principal.user_id},
+                )
+                if released is not None:
+                    await conn.execute(
+                        text("""
+                            UPDATE seats SET status = 'available', hold_id = NULL
+                            WHERE hold_id = :hold_id AND status = 'held'
+                        """),
+                        {"hold_id": row.hold_id},
+                    )
             # Wake the agent run up again (through the outbox, like every queued run).
             await outbox.add(
                 conn,

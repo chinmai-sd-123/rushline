@@ -145,6 +145,8 @@ def test_rejecting_resumes_the_run_and_nothing_is_charged(client, auth, agent_fl
     )
 
     assert response.json()["status"] == "rejected"
+    assert query("SELECT status FROM holds WHERE id = :id", id=hold_id) == [("released",)]
+    assert query("SELECT count(*) FROM seats WHERE status = 'held'") == [(0,)]
     events = [r.event_type for r in query("SELECT event_type FROM outbox ORDER BY id")]
     assert events[-1] == "run.resume"
     assert (
