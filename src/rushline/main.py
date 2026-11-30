@@ -46,6 +46,7 @@ async def lifespan(app: FastAPI):
     app.state.embedder = make_embedder(settings)
     yield
     await app.state.seat_maps.aclose()
+    await app.state.embedder.aclose()
     await app.state.payments.aclose()
     await app.state.redis_streams.aclose()
     await app.state.redis.aclose()

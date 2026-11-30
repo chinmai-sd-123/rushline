@@ -164,6 +164,7 @@ async def _cli(folder: str) -> None:
     engine, embedder = create_engine(settings), make_embedder(settings)
     async with engine.begin() as conn:
         count = await ingest(conn, embedder, Path(folder))
+    await embedder.aclose()
     await engine.dispose()
     print(f"Ingested {count} policy sections with {embedder.name}")
 

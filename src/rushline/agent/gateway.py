@@ -50,6 +50,8 @@ class LLMReply:
 class Provider(Protocol):
     async def chat(self, model: str, messages: list[dict], tools: list[dict]) -> LLMReply: ...
 
+    async def aclose(self) -> None: ...
+
 
 class BudgetExceeded(Exception):
     pass
@@ -70,6 +72,9 @@ class OpenAIProvider:
 
         # Retries are the gateway's job (it can switch models), so the SDK doesn't retry.
         self.client = AsyncOpenAI(api_key=api_key, timeout=timeout_seconds, max_retries=0)
+
+    async def aclose(self) -> None:
+        await self.client.close()
 
     async def chat(self, model: str, messages: list[dict], tools: list[dict]) -> LLMReply:
         response = await self.client.chat.completions.create(
@@ -93,6 +98,9 @@ class FakeProvider:
         self.script = script
         self.calls: list[list[dict]] = []
 
+    async def aclose(self) -> None:
+        pass
+
     async def chat(self, model: str, messages: list[dict], tools: list[dict]) -> LLMReply:
         self.calls.append(messages)
         reply = self.script(messages) if callable(self.script) else self.script.pop(0)
@@ -114,6 +122,9 @@ class Gateway:
         self.redis = redis
         self.daily_tokens = daily_tokens_per_user
         self.timeout = timeout_seconds
+
+    async def aclose(self) -> None:
+        await self.provider.aclose()
 
     def route(self, messages: list[dict]) -> list[str]:
         """Cheap model first; long conversations go to the strongest model first."""

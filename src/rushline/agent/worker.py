@@ -196,6 +196,7 @@ async def run(stop: asyncio.Event, settings: Settings | None = None) -> None:
                 await queue.ack(job)
             finally:
                 keeper.cancel()
+    await gateway.aclose()
     await redis.aclose()
     log.info("agent worker stopped")
 

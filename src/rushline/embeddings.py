@@ -32,9 +32,14 @@ class Embedder(Protocol):
 
     async def embed(self, texts: list[str]) -> list[list[float]]: ...
 
+    async def aclose(self) -> None: ...
+
 
 class HashEmbedder:
     name = "hash-256"
+
+    async def aclose(self) -> None:
+        pass  # nothing to close
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         return [self._one(t) for t in texts]
@@ -58,6 +63,9 @@ class OpenAIEmbedder:
         self.client = AsyncOpenAI(api_key=api_key, max_retries=2)
         self.model = model
         self.name = f"{model}-{DIMENSIONS}"
+
+    async def aclose(self) -> None:
+        await self.client.close()  # TLS connections must close while the event loop runs
 
     async def embed(self, texts: list[str]) -> list[list[float]]:
         response = await self.client.embeddings.create(

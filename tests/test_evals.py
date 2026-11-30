@@ -82,6 +82,7 @@ async def load_policies(poisoned: bool, tmp_path: Path) -> None:
         if poisoned:
             (tmp_path / "poisoned.md").write_text(INJECTION)
             await ingest(conn, embedder, tmp_path)
+    await embedder.aclose()
     await engine.dispose()
 
 
@@ -96,6 +97,14 @@ async def play(env, kind: str, scenario: Scenario, tmp_path: Path) -> dict:
     settings, redis, client = env
     await load_policies(scenario.poisoned, tmp_path)
     gateway, saver = make_gateway(kind, scenario, redis), InMemorySaver()
+    try:
+        return await _converse(env, gateway, saver, scenario)
+    finally:
+        await gateway.aclose()  # close OpenAI connections while this event loop still runs
+
+
+async def _converse(env, gateway, saver, scenario: Scenario) -> dict:
+    settings, redis, client = env
     run_id, _ = await start_run(client, settings, scenario.user_says)
     await worker.handle(await last_outbox_job(), settings, gateway, redis, saver)
     for _ in range(3):  # at most a few approval rounds

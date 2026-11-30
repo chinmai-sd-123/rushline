@@ -119,10 +119,11 @@ async def seed() -> None:
 
     from rushline.policies import ingest  # policies imports the API layer; keep seed light
 
-    engine = create_engine(settings)
+    engine, embedder = create_engine(settings), make_embedder(settings)
     async with engine.begin() as conn:  # one transaction: fully seeded or unchanged
         await load_demo_data(conn)
-        sections = await ingest(conn, make_embedder(settings), POLICY_DIR)
+        sections = await ingest(conn, embedder, POLICY_DIR)
+    await embedder.aclose()
     await engine.dispose()
     seats = len(SHOW_TITLES) * len(ROWS) * SEATS_PER_ROW
     print(
