@@ -218,3 +218,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Terraform: providers, state and local settings never go in git (the lock file does).
+infra/.terraform/
+*.tfstate
+*.tfstate.*
+infra/backend.hcl
+infra/terraform.tfvars
