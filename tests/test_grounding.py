@@ -20,14 +20,14 @@ SEARCH_RESULT = {
 }
 
 
-def turn(*messages):
-    return [{"role": "user", "content": "q"}, *messages]
+def turn(*messages, asked="Can I bring a backpack?"):
+    return [{"role": "user", "content": asked}, *messages]
 
 
 @pytest.mark.parametrize(
     ("messages", "problem"),
     [
-        (turn({"role": "assistant", "content": "No backpacks."}), "without using any tool"),
+        (turn({"role": "assistant", "content": "No backpacks."}), "without searching"),
         (
             turn(SEARCH_RESULT, {"role": "assistant", "content": "No [Entry and security § Bags]"}),
             None,
@@ -145,3 +145,31 @@ async def test_answers_stream_as_deltas_and_a_sent_back_draft_is_dropped(env, po
     last = "".join(d["text"] for t, d in events[first_check:] if t == "delta")
     assert last == run["output"]
     assert types.index("delta", first_check) < types.index("run.completed")
+
+
+@pytest.mark.parametrize("asked", ["hi", "who is our pm", "can u run?", "book 2 seats in row A"])
+def test_small_talk_and_booking_steps_are_not_sent_back(asked):
+    """Found in a manual chat: "hi" was checked, cost a second model call, and flickered."""
+    answer = {"role": "assistant", "content": "Hello! How can I help?"}
+
+    assert grounding_problem(turn(answer, asked=asked)) is None
+
+
+def test_a_check_note_does_not_outlive_its_turn():
+    """Found in a manual chat: an old note said "give the same answer again", and the
+    model repeated its greeting to every later message."""
+    from rushline.agent.graph import for_model
+
+    old_note = "You answered without using any tool. ... give the same answer again."
+    messages = [
+        {"role": "user", "content": "hi"},
+        {"role": "assistant", "content": "Hi, welcome back."},
+        {"role": "system", "content": old_note},
+        {"role": "assistant", "content": "Hi, welcome back."},
+        {"role": "user", "content": "who is the prime minister?"},
+    ]
+
+    sent = for_model(messages)
+
+    assert old_note not in [m["content"] for m in sent]
+    assert sent[-1]["content"] == "who is the prime minister?"

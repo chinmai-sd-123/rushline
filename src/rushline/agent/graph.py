@@ -4,8 +4,9 @@
                   \\-> wait_for_user (interrupt) -> model
 
 Before a final answer ends the run, a grounding check (code, not prompt) sends it back
-to the model once if it used no tool at all, or cites a policy section it never
-retrieved. Live evals showed the model sometimes answering policy questions from memory.
+to the model once if it answered a venue rules question without searching, or cites a
+policy section it never retrieved. Live evals showed the model sometimes answering policy
+questions from memory. The check's note only applies to that turn's draft.
 
 wait_for_user holds nothing but the interrupt: LangGraph re-runs a whole node on resume,
 so any side effect in that node would happen twice. The approval request itself is made
@@ -25,6 +26,16 @@ from rushline.agent.prompts import SYSTEM_PROMPT
 from rushline.agent.tools import APPROVAL_TOOLS, SCHEMAS, ApiClient, as_message, execute
 
 CITATION = re.compile(r"\[([^\[\]]+? § [^\[\]]+?)\]")  # [Doc § Section]
+# Words that make a message a venue-rules question, so an answer without a search is
+# suspect. Small talk ("hi") and booking steps don't match, so they never pay for a retry.
+POLICY_QUESTION = re.compile(
+    r"\b(polic|rule|allow|permit|prohibit|banned|bring|bag|backpack|luggage|refund|parking|"
+    r"park\b|re-?entry|entry|enter|doors?\b|id\b|identity|wheelchair|accessib|animal|dog|"
+    r"companion|food|drink|camera|smok|age\b|child|kid)",
+    re.I,
+)
+NO_TOOL_NOTE = "You answered a venue rules question without searching the policies."
+INVENTED_NOTE = "Your answer cites "
 
 
 def _current_turn(messages: list[dict]) -> list[dict]:
@@ -48,10 +59,24 @@ def for_model(messages: list[dict]) -> list[dict]:
     turn_start = len(messages) - len(_current_turn(messages))
     sent = []
     for i, m in enumerate(messages):
+        if i < turn_start and _is_check_note(m):
+            continue  # a note was for that turn's draft; later it reads as a standing order
         if i < turn_start and m["role"] == "tool" and len(m["content"]) > OLD_TOOL_RESULT_CHARS:
             m = {**m, "content": m["content"][:OLD_TOOL_RESULT_CHARS] + SHORTENED}
         sent.append(m)
     return sent
+
+
+def _is_check_note(m: dict) -> bool:
+    # The prefixes also match notes from before this fix ("You answered without using...").
+    content = m.get("content") or ""
+    return m["role"] == "system" and content.startswith(
+        (NO_TOOL_NOTE, INVENTED_NOTE, "You answered without using any tool")
+    )
+
+
+def _last_user_message(messages: list[dict]) -> str:
+    return next((m["content"] for m in reversed(messages) if m["role"] == "user"), "")
 
 
 def _retrieved_citations(messages: list[dict]) -> set[str]:
@@ -72,15 +97,15 @@ def grounding_problem(messages: list[dict]) -> str | None:
     invented = cited - _retrieved_citations(messages)
     if invented:
         return (
-            f"Your answer cites {sorted(invented)}, which no search_policies result in this "
+            f"{INVENTED_NOTE}{sorted(invented)}, which no search_policies result in this "
             "conversation contains. Cite only excerpts you retrieved: search first if needed, "
             "then answer again."
         )
-    if not any(m["role"] == "tool" for m in turn) and not cited:
+    used_tool = any(m["role"] == "tool" for m in turn)
+    if not used_tool and not cited and POLICY_QUESTION.search(_last_user_message(messages)):
         return (
-            "You answered without using any tool. If the question is about venue rules or "
-            "policies, call search_policies and cite what you use. If it isn't, give the same "
-            "answer again."
+            f"{NO_TOOL_NOTE} Call search_policies, then answer citing what you use. If the "
+            "policies don't cover it, say you don't know."
         )
     return None
 
