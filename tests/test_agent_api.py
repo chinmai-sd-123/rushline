@@ -198,3 +198,37 @@ def test_agent_reports_usage_only_for_its_own_run(client, auth, agent_flow):
     assert (first["tokens_in"], second["tokens_in"]) == (120, 240)  # usage adds up
     assert other.status_code == 403
     assert client.patch(f"/runs/{run_id}", json=update, headers=auth()).status_code == 403
+
+
+def test_agent_role_can_log_in_and_only_reach_the_agent_schema(db, monkeypatch):
+    """The deploy's agent-login step, then the role's limits, checked as that role."""
+    import asyncio
+    import os
+
+    from sqlalchemy import text
+    from sqlalchemy.engine import make_url
+    from sqlalchemy.exc import ProgrammingError
+    from sqlalchemy.ext.asyncio import create_async_engine
+    from sqlalchemy.pool import NullPool
+
+    from rushline import ops
+
+    monkeypatch.setenv("RUSHLINE_AGENT_DATABASE_PASSWORD", "agent-pass-with-'quote")
+    asyncio.run(ops.agent_login())
+
+    async def as_agent():
+        url = make_url(os.environ["RUSHLINE_DATABASE_URL"]).set(
+            username="rushline_agent", password="agent-pass-with-'quote"
+        )
+        engine = create_async_engine(url, poolclass=NullPool)
+        async with engine.connect() as conn:
+            await conn.execute(text("CREATE TABLE IF NOT EXISTS agent.probe (id int)"))
+            try:
+                await conn.execute(text("SELECT 1 FROM seats LIMIT 1"))
+                denied = False
+            except ProgrammingError:
+                denied = True
+        await engine.dispose()
+        return denied
+
+    assert asyncio.run(as_agent()) is True

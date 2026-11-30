@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     conversation_token_budget: int = Field(default=50_000, gt=0)  # hard cap (design)
     run_max_steps: int = Field(default=12, gt=0)  # model calls per run
     agent_database_url: str | None = None  # LangGraph checkpoints; defaults to database_url
+    agent_database_password: SecretStr | None = None  # rushline_agent's password (AWS)
     agent_job_visibility_seconds: int = Field(default=300, gt=0)  # redeliver after this
     embedding_model: str = "text-embedding-3-small"
     api_url: str = "http://localhost:8000"  # the agent and MCP server call the REST API

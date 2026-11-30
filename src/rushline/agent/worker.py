@@ -17,6 +17,7 @@ from typing import Any
 import httpx2
 from langgraph.types import Command
 from redis.asyncio import Redis
+from sqlalchemy.engine import make_url
 
 from rushline import telemetry
 from rushline.agent.gateway import FakeProvider, Gateway, LLMReply, OpenAIProvider
@@ -166,6 +167,9 @@ async def _emit_update(redis: Redis, run_id: int, node: str, data: Any) -> None:
 def checkpoint_url(settings: Settings) -> str:
     """psycopg URL with search_path=agent, so LangGraph's tables live in the agent schema."""
     url = settings.agent_database_url or settings.sqlalchemy_url()
+    if settings.agent_database_url and settings.agent_database_password:
+        password = settings.agent_database_password.get_secret_value()
+        url = make_url(url).set(password=password).render_as_string(hide_password=False)
     return url.replace("+asyncpg", "") + "?options=-csearch_path%3Dagent"
 
 
