@@ -132,8 +132,11 @@ def chunk_markdown(markdown: str) -> tuple[str, str | None, list[tuple[str, str]
 
 async def ingest(conn: AsyncConnection, embedder: Embedder, folder: Path) -> int:
     """Upsert every section of every .md file. Runs inside the caller's transaction."""
+    files = sorted(folder.glob("*.md"))
+    if not files:  # found on the first AWS deploy: a wrong path seeded 0 policies, silently
+        raise FileNotFoundError(f"no policy files in {folder}")
     count = 0
-    for path in sorted(folder.glob("*.md")):
+    for path in files:
         doc, venue_name, chunks = chunk_markdown(path.read_text())
         venue_id = None
         if venue_name:

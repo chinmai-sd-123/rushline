@@ -23,7 +23,7 @@ COPY --from=build /app/.venv /app/.venv
 COPY alembic.ini ./
 COPY migrations ./migrations
 COPY data ./data
-ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1
+ENV PATH="/app/.venv/bin:$PATH" PYTHONUNBUFFERED=1 RUSHLINE_POLICY_DIR=/app/data/policies
 USER rushline
 EXPOSE 8000
 # Graceful: on SIGTERM, finish in-flight requests for up to 20s, then close the pools.

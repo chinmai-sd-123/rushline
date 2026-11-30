@@ -68,3 +68,18 @@ def test_venue_rules_are_scoped_to_their_venue(policies, client, auth):
 
 def test_search_needs_a_token(client):
     assert client.get("/policies/search", params={"q": "bags"}).status_code == 401
+
+
+def test_ingest_fails_loudly_when_the_folder_has_no_policies(db, tmp_path):
+    """Found on the first AWS deploy: a wrong path seeded 0 policies without an error."""
+
+    async def go():
+        engine = create_async_engine(os.environ["RUSHLINE_DATABASE_URL"], poolclass=NullPool)
+        try:
+            async with engine.begin() as conn:
+                await ingest(conn, HashEmbedder(), tmp_path / "missing")
+        finally:
+            await engine.dispose()
+
+    with pytest.raises(FileNotFoundError, match="no policy files"):
+        asyncio.run(go())

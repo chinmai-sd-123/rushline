@@ -15,7 +15,12 @@ from rushline.db import create_engine
 from rushline.embeddings import make_embedder
 
 LOCAL_HOSTS = {"localhost", "127.0.0.1"}
-POLICY_DIR = Path(__file__).resolve().parents[2] / "data" / "policies"
+# From a checkout, data/ sits next to src/. Installed in an image it doesn't, so the
+# Dockerfile sets RUSHLINE_POLICY_DIR.
+POLICY_DIR = Path(
+    os.environ.get("RUSHLINE_POLICY_DIR")
+    or Path(__file__).resolve().parents[2] / "data" / "policies"
+)
 IST = ZoneInfo("Asia/Kolkata")
 
 USERS = [
