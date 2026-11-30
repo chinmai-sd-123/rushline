@@ -8,6 +8,8 @@ after a crash (or a redelivered job) repeats the same request instead of a new o
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 import httpx2
 
@@ -63,8 +65,22 @@ def _schema(properties: dict, required: list[str]) -> dict:
 _INT = {"type": "integer"}
 
 
+VENUE_TZ = ZoneInfo("Asia/Kolkata")  # every venue is in India for now
+
+
+def _local_time(iso: str) -> str:
+    """'2026-12-01T14:30:00Z' -> 'Tue 1 Dec, 8:00 pm IST': what a user expects to read."""
+    when = datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(VENUE_TZ)
+    hour, meridiem = when.hour % 12 or 12, "am" if when.hour < 12 else "pm"
+    return f"{when:%a} {when.day} {when:%b}, {hour}:{when:%M} {meridiem} IST"
+
+
 async def _list_shows(api: ApiClient, args: dict, call_id: str) -> dict:
-    return await api.call("GET", "/shows", params={"limit": 20})
+    result = await api.call("GET", "/shows", params={"limit": 20})
+    if result["status"] == 200:
+        for show in result["body"]["items"]:
+            show["starts_at_local"] = _local_time(show["starts_at"])
+    return result
 
 
 async def _seat_map(api: ApiClient, args: dict, call_id: str) -> dict:

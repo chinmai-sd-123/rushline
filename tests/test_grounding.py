@@ -105,3 +105,28 @@ async def test_the_check_sends_an_answer_back_only_once(env, policies):
 
     assert run["status"] == "completed" and run["output"] == "Hello!"
     assert len(provider.calls) == 2  # one retry, then the answer stands
+
+
+def test_earlier_tool_results_are_shortened_for_the_model():
+    from rushline.agent.graph import OLD_TOOL_RESULT_CHARS, for_model
+
+    big = json.dumps({"status": 200, "body": {"seats": ["A1"] * 400}})
+    messages = [
+        {"role": "user", "content": "seats?"},
+        {"role": "tool", "tool_call_id": "a", "content": big},  # an earlier turn
+        {"role": "assistant", "content": "Here they are."},
+        {"role": "user", "content": "book A1"},
+        {"role": "tool", "tool_call_id": "b", "content": big},  # this turn
+    ]
+
+    sent = for_model(messages)
+
+    assert len(sent[1]["content"]) < OLD_TOOL_RESULT_CHARS + 40
+    assert sent[4]["content"] == big  # the current request is never cut
+    assert messages[1]["content"] == big  # stored state is untouched
+
+
+def test_show_times_are_given_in_indian_time():
+    from rushline.agent.tools import _local_time
+
+    assert _local_time("2026-12-01T14:30:00Z") == "Tue 1 Dec, 8:00 pm IST"

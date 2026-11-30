@@ -35,6 +35,25 @@ def _current_turn(messages: list[dict]) -> list[dict]:
     return messages
 
 
+OLD_TOOL_RESULT_CHARS = 200  # earlier turns' tool output, as sent to the model
+SHORTENED = " ...(older result shortened)"
+
+
+def for_model(messages: list[dict]) -> list[dict]:
+    """What the model sees: the current request in full, earlier tool results shortened.
+
+    Every model call resends the whole conversation, and old seat maps or search results
+    are by far the biggest part. Stored state keeps everything; only the copy sent shrinks.
+    """
+    turn_start = len(messages) - len(_current_turn(messages))
+    sent = []
+    for i, m in enumerate(messages):
+        if i < turn_start and m["role"] == "tool" and len(m["content"]) > OLD_TOOL_RESULT_CHARS:
+            m = {**m, "content": m["content"][:OLD_TOOL_RESULT_CHARS] + SHORTENED}
+        sent.append(m)
+    return sent
+
+
 def _retrieved_citations(messages: list[dict]) -> set[str]:
     found = set()
     for m in messages:
@@ -91,10 +110,17 @@ def build_graph(
         used = state.get("tokens_in", 0) + state.get("tokens_out", 0)
         over_budget = used >= conversation_token_budget
         if state.get("steps", 0) >= max_steps or over_budget:
-            stop = "I've hit my limit for this request. Please try a simpler request."
+            stop = (
+                "This conversation has reached its usage limit. "
+                "Please start a new chat (reload the page) to carry on."
+                if over_budget
+                else "I've hit my limit for this request. Please try a simpler request."
+            )
             return {"messages": [{"role": "assistant", "content": stop}], "guard_used": True}
         reply = await gateway.chat(
-            user_id, [{"role": "system", "content": SYSTEM_PROMPT}, *state["messages"]], SCHEMAS
+            user_id,
+            [{"role": "system", "content": SYSTEM_PROMPT}, *for_model(state["messages"])],
+            SCHEMAS,
         )
         message: dict = {"role": "assistant", "content": reply.content}
         if reply.tool_calls:

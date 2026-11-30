@@ -234,7 +234,7 @@ async def test_a_runaway_conversation_is_stopped_by_the_token_budget(env):
     run_id = await run_agent(env, burns_tokens, token_budget=100_000)
 
     run = await run_status(client, settings, run_id)
-    assert run["output"].startswith("I've hit my limit")
+    assert run["output"].startswith("This conversation has reached its usage limit")
     assert run["tokens_in"] == 120_000  # 3 calls of 40k: stopped once over 100k
 
 
