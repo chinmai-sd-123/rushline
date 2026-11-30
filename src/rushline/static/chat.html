@@ -25,6 +25,7 @@
     }
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; } /* or `display: grid` below would override it */
   html, body { height: 100%; }
   body {
     margin: 0; background: var(--bg); color: var(--text);
@@ -68,7 +69,8 @@
   .error { color: var(--bad); font-size: 14px; margin-top: 12px; }
 
   /* App shell */
-  .app { height: 100%; display: grid; grid-template-rows: auto 1fr auto; }
+  /* Fixed header and composer; only the messages scroll. */
+  .app { height: 100vh; height: 100dvh; display: grid; grid-template-rows: auto 1fr auto; overflow: hidden; }
   header {
     display: flex; align-items: center; gap: 12px; padding: 14px 20px;
     padding-top: max(14px, env(safe-area-inset-top));
@@ -81,7 +83,7 @@
     border-radius: 10px; padding: 7px 12px; font-size: 14px;
   }
   .ghost:hover { background: var(--raised); }
-  main { overflow-y: auto; scroll-behavior: smooth; }
+  main { overflow-y: auto; min-height: 0; overscroll-behavior: contain; }
   .thread { max-width: 760px; margin: 0 auto; padding: 28px 20px 12px; }
 
   .empty { text-align: center; padding: 64px 0 24px; }
@@ -105,6 +107,13 @@
   .bubble p { margin: 0 0 8px; } .bubble p:last-child { margin: 0; }
   .bubble ul { margin: 4px 0 8px; padding-left: 20px; }
   .bubble code { font-size: 13px; background: var(--raised); padding: 1px 5px; border-radius: 6px; }
+  .live > :last-child::after { /* typing caret while text streams in */
+    content: ""; display: inline-block; width: 7px; height: 1.05em; margin-left: 3px;
+    vertical-align: -3px; background: var(--muted); border-radius: 1px; animation: blink 1s steps(1) infinite;
+  }
+  .live:empty::after { content: ""; display: inline-block; width: 7px; height: 1.05em; background: var(--muted); animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .live > :last-child::after, .live:empty::after { animation: none; } }
   .cite {
     display: inline-block; font-size: 12px; color: var(--muted); background: var(--raised);
     border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; margin: 0 2px;
@@ -194,6 +203,8 @@
 <script>
 // Plain JS, no build step. The run's live events come over SSE, read with fetch because
 // EventSource can't send an Authorization header. Reconnects resume with Last-Event-ID.
+// Answers stream in as `delta` events; the final `message`/`run.completed` text replaces
+// the streamed copy, so the page always ends with the exact answer.
 
 const USERS = [
   { email: "asha@example.com", name: "Asha" },
@@ -215,18 +226,30 @@ const STEP_LABELS = {
 const $ = (id) => document.getElementById(id);
 const state = { token: null, user: null, conversation: null, busy: false };
 
+// ---------- session (per tab; the page works without storage) ----------
+const SESSION_KEY = "rushline.session";
+const saveSession = () => { try { sessionStorage.setItem(SESSION_KEY, JSON.stringify({ token: state.token, user: state.user })); } catch {} };
+const clearSession = () => { try { sessionStorage.removeItem(SESSION_KEY); } catch {} };
+const loadSession = () => { try { return JSON.parse(sessionStorage.getItem(SESSION_KEY)); } catch { return null; } };
+
 // ---------- helpers ----------
-const api = (path, opts = {}) => fetch(path, {
-  ...opts,
-  headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}`, ...opts.headers },
-});
+async function api(path, opts = {}) {
+  const r = await fetch(path, {
+    ...opts,
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}`, ...opts.headers },
+  });
+  if (r.status === 401) { signOut("Your session expired. Please sign in again."); throw new Error("signed out"); }
+  return r;
+}
 const el = (tag, cls, text) => {
   const node = document.createElement(tag);
   if (cls) node.className = cls;
   if (text !== undefined) node.textContent = text;
   return node;
 };
-const scrollDown = () => { $("scroller").scrollTop = $("scroller").scrollHeight; };
+// Follow new content only if the reader is already near the bottom (they may be scrolling up).
+const nearBottom = () => { const s = $("scroller"); return s.scrollHeight - s.scrollTop - s.clientHeight < 140; };
+const scrollDown = (force = false) => { if (force || nearBottom()) $("scroller").scrollTop = $("scroller").scrollHeight; };
 const escapeHtml = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 // Small, safe formatting: escape first, then bold, code, lists and [Doc § Section] citations.
@@ -249,12 +272,14 @@ function format(text) {
 
 function addMessage(role, text) {
   $("thread").querySelector(".empty")?.remove();
+  const stick = nearBottom();
   const row = el("div", `msg ${role}`);
   const bubble = el("div", "bubble");
   if (role === "agent") bubble.innerHTML = format(text); else bubble.textContent = text;
   row.append(bubble);
   $("thread").append(row);
-  scrollDown();
+  scrollDown(stick || role === "user");
+  return { row, bubble };
 }
 
 function setBusy(busy) {
@@ -281,30 +306,39 @@ for (const u of USERS) {
   $("users").append(b);
 }
 
+function showError(text) {
+  $("signin-error").textContent = text;
+  $("signin-error").hidden = !text;
+}
+
 $("signin-btn").onclick = async () => {
-  $("signin-error").hidden = true;
+  showError("");
   const r = await fetch("/auth/dev-token", {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ email: chosen.email }),
   });
-  if (!r.ok) {
-    $("signin-error").textContent = "Sign-in failed. Is RUSHLINE_ENABLE_DEV_LOGIN=true and the seed loaded?";
-    $("signin-error").hidden = false;
-    return;
-  }
+  if (!r.ok) return showError("Sign-in failed. Is RUSHLINE_ENABLE_DEV_LOGIN=true and the seed loaded?");
   state.token = (await r.json()).access_token;
   state.user = chosen;
-  $("who").textContent = chosen.email;
+  saveSession();
+  await enterChat();
+};
+
+async function enterChat() {
+  $("who").textContent = state.user.email;
   $("signin").hidden = true;
   $("app").hidden = false;
   await newChat();
-};
+}
 
-$("sign-out").onclick = () => {
-  Object.assign(state, { token: null, user: null, conversation: null });
+function signOut(message = "") {
+  Object.assign(state, { token: null, user: null, conversation: null, busy: false });
+  clearSession();
   $("app").hidden = true;
   $("signin").hidden = false;
-};
+  showError(message);
+}
+$("sign-out").onclick = () => signOut();
 
 // ---------- chat ----------
 async function newChat() {
@@ -324,6 +358,10 @@ async function newChat() {
   setBusy(false);
 }
 $("new-chat").onclick = () => { if (!state.busy) newChat(); };
+
+// Reloading keeps you signed in (this tab only); an expired token sends you back here.
+const saved = loadSession();
+if (saved?.token && saved?.user) { Object.assign(state, saved); enterChat().catch(() => {}); }
 
 async function send(text) {
   text = text.trim();
@@ -378,6 +416,23 @@ function finishSteps(steps, text) {
 }
 
 async function follow(runId, lastId, steps) {
+  let live = null; // the answer being streamed in, if any
+  const stream = (text) => {
+    live ??= { ...addMessage("agent", ""), text: "" };
+    live.bubble.classList.add("live");
+    live.text += text;
+    const stick = nearBottom();
+    live.bubble.innerHTML = format(live.text);
+    scrollDown(stick);
+  };
+  const settle = (text) => { // the exact final text replaces the streamed copy
+    if (!live) return addMessage("agent", text);
+    live.bubble.classList.remove("live");
+    live.bubble.innerHTML = format(text);
+    live = null;
+  };
+  const drop = () => { live?.row.remove(); live = null; };
+
   const r = await api(`/runs/${runId}/stream`, { headers: lastId ? { "Last-Event-ID": lastId } : {} });
   const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
@@ -393,15 +448,17 @@ async function follow(runId, lastId, steps) {
       if (!type) continue; // keep-alive comment
       lastId = field("id");
       const data = JSON.parse(field("data"));
-      if (type === "tool_call") addStep(steps, data.name);
+      if (type === "delta") stream(data.text);
+      else if (type === "draft.discard" || type === "check") drop(); // a failed or sent-back draft
+      else if (type === "message") settle(data.content);
+      else if (type === "tool_call") { if (live) settle(live.text); addStep(steps, data.name); }
       else if (type === "tool_result") markLastStep(steps, data.status);
-      else if (type === "message") addMessage("agent", data.content);
       else if (type === "approval_required") {
         finishSteps(steps, "Waiting for your approval");
         askApproval(runId, data, lastId);
       } else if (type === "run.completed" || type === "run.failed") {
         finishSteps(steps);
-        addMessage("agent", data.output || "Done.");
+        settle(data.output || "Done.");
         setBusy(false);
       }
     }

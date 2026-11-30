@@ -7,6 +7,7 @@ Providers are swappable: OpenAI in production, a scripted fake in tests and eval
 import asyncio
 import json
 import logging
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -47,10 +48,24 @@ class LLMReply:
     cost_usd: float = 0.0
 
 
+OnText = Callable[[str], Awaitable[None]]
+
+
 class Provider(Protocol):
-    async def chat(self, model: str, messages: list[dict], tools: list[dict]) -> LLMReply: ...
+    async def chat(
+        self, model: str, messages: list[dict], tools: list[dict], on_text: OnText | None = None
+    ) -> LLMReply: ...
 
     async def aclose(self) -> None: ...
+
+
+class TextSink(Protocol):
+    """Where answer text goes while the model is still writing it (the run's live events)."""
+
+    async def text(self, chunk: str) -> None: ...
+
+    async def discard(self) -> None:
+        """Forget the text sent so far: that attempt failed, and another model starts over."""
 
 
 class BudgetExceeded(Exception):
@@ -76,19 +91,44 @@ class OpenAIProvider:
     async def aclose(self) -> None:
         await self.client.close()
 
-    async def chat(self, model: str, messages: list[dict], tools: list[dict]) -> LLMReply:
-        response = await self.client.chat.completions.create(
-            model=model, messages=messages, tools=tools or None
+    async def chat(
+        self, model: str, messages: list[dict], tools: list[dict], on_text: OnText | None = None
+    ) -> LLMReply:
+        """Always streamed: text is passed on as it arrives, tool calls are assembled from
+        their fragments, and usage comes in the last chunk (include_usage)."""
+        stream = await self.client.chat.completions.create(
+            model=model,
+            messages=messages,
+            tools=tools or None,
+            stream=True,
+            stream_options={"include_usage": True},
         )
-        message = response.choices[0].message
-        calls = [
-            ToolCall(c.id, c.function.name, json.loads(c.function.arguments or "{}"))
-            for c in message.tool_calls or []
+        parts: list[str] = []
+        calls: dict[int, dict] = {}  # by index: id and name come first, arguments in pieces
+        usage = None
+        async with stream:
+            async for chunk in stream:
+                usage = chunk.usage or usage
+                if not chunk.choices:
+                    continue
+                delta = chunk.choices[0].delta
+                if delta.content:
+                    parts.append(delta.content)
+                    if on_text:
+                        await on_text(delta.content)
+                for c in delta.tool_calls or []:
+                    slot = calls.setdefault(c.index, {"id": "", "name": "", "arguments": ""})
+                    slot["id"] = c.id or slot["id"]
+                    if c.function:
+                        slot["name"] += c.function.name or ""
+                        slot["arguments"] += c.function.arguments or ""
+        tool_calls = [
+            ToolCall(c["id"], c["name"], json.loads(c["arguments"] or "{}"))
+            for _, c in sorted(calls.items())
         ]
-        usage = response.usage
         tokens_in = usage.prompt_tokens if usage else 0
         tokens_out = usage.completion_tokens if usage else 0
-        return LLMReply(message.content, calls, model, tokens_in, tokens_out)
+        return LLMReply("".join(parts) or None, tool_calls, model, tokens_in, tokens_out)
 
 
 class FakeProvider:
@@ -101,10 +141,15 @@ class FakeProvider:
     async def aclose(self) -> None:
         pass
 
-    async def chat(self, model: str, messages: list[dict], tools: list[dict]) -> LLMReply:
+    async def chat(
+        self, model: str, messages: list[dict], tools: list[dict], on_text: OnText | None = None
+    ) -> LLMReply:
         self.calls.append(messages)
         reply = self.script(messages) if callable(self.script) else self.script.pop(0)
         reply.model = reply.model or model
+        if on_text and reply.content:  # streamed word by word, like a real model
+            for word in re.findall(r"\s*\S+", reply.content):
+                await on_text(word)
         return reply
 
 
@@ -132,17 +177,33 @@ class Gateway:
             return [self.models[-1], *self.models[:-1]]
         return list(self.models)
 
-    async def chat(self, user_id: int, messages: list[dict], tools: list[dict]) -> LLMReply:
+    async def chat(
+        self,
+        user_id: int,
+        messages: list[dict],
+        tools: list[dict],
+        sink: TextSink | None = None,
+    ) -> LLMReply:
         await self._check_budget(user_id)
         errors = []
         for model in self.route(messages):
+            streamed = False
+
+            async def on_text(chunk: str) -> None:
+                nonlocal streamed
+                streamed = True
+                await sink.text(chunk)
+
             with tracer.start_as_current_span("llm chat") as span:
                 span.set_attribute("gen_ai.request.model", model)
                 try:
                     reply = await asyncio.wait_for(
-                        self.provider.chat(model, messages, tools), self.timeout
+                        self.provider.chat(model, messages, tools, on_text if sink else None),
+                        self.timeout,
                     )
                 except Exception as exc:  # timeouts, rate limits, 5xx: try the next model
+                    if streamed:  # the next model starts over, so drop this one's partial text
+                        await sink.discard()
                     errors.append(f"{model}: {type(exc).__name__}")
                     span.set_attribute("error.type", type(exc).__name__)
                     log.warning("llm call failed, falling back", extra={"fields": {"model": model}})

@@ -34,7 +34,7 @@ log = logging.getLogger("rushline.agent")
 # Test seam: route API calls to the in-process app instead of the network.
 api_transport: httpx2.AsyncBaseTransport | None = None
 
-EVENTS_MAX_LEN = 500
+EVENTS_MAX_LEN = 5000  # streamed text adds one event per chunk
 EVENTS_TTL_SECONDS = 24 * 3600
 AGENT_TOKEN_TTL_SECONDS = 900
 
@@ -46,10 +46,28 @@ def run_events_key(run_id: int) -> str:
 async def emit(redis: Redis, run_id: int, event_type: str, data: dict) -> None:
     """Append a live event for the run; GET /runs/{id}/stream replays and follows these."""
     key = run_events_key(run_id)
-    await redis.xadd(
-        key, {"type": event_type, "data": json.dumps(data, default=str)}, maxlen=EVENTS_MAX_LEN
-    )
-    await redis.expire(key, EVENTS_TTL_SECONDS)
+    fields = {"type": event_type, "data": json.dumps(data, default=str)}
+    async with redis.pipeline(transaction=False) as pipe:  # one round trip per event
+        await (
+            pipe.xadd(key, fields, maxlen=EVENTS_MAX_LEN).expire(key, EVENTS_TTL_SECONDS).execute()
+        )
+
+
+class RunStream:
+    """Streams the model's text to the run's events as `delta`, chunk by chunk.
+
+    The final text still comes in `message` or `run.completed`, so a client that missed
+    some deltas (or ignores them) still ends up with the exact answer.
+    """
+
+    def __init__(self, redis: Redis, run_id: int):
+        self.redis, self.run_id = redis, run_id
+
+    async def text(self, chunk: str) -> None:
+        await emit(self.redis, self.run_id, "delta", {"text": chunk})
+
+    async def discard(self) -> None:
+        await emit(self.redis, self.run_id, "draft.discard", {})
 
 
 def make_gateway(settings: Settings, redis: Redis | None) -> Gateway:
@@ -104,6 +122,7 @@ async def _handle(
             settings.run_max_steps,
             settings.conversation_token_budget,
             checkpointer,
+            RunStream(redis, run_id),
         )
         # The user id is part of the thread id: memory can never cross users, even if a
         # conversation id were reused (e.g. after a dev database reset).

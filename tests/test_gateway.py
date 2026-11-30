@@ -20,10 +20,14 @@ class Flaky:
     def __init__(self, failing: set[str]):
         self.failing, self.tried = failing, []
 
-    async def chat(self, model, messages, tools):
+    async def chat(self, model, messages, tools, on_text=None):
         self.tried.append(model)
         if model in self.failing:
+            if on_text:
+                await on_text("half an ans")  # fails mid-answer
             raise TimeoutError(model)
+        if on_text:
+            await on_text("ok")
         return LLMReply("ok", model=model, tokens_in=1000, tokens_out=100)
 
 
@@ -61,10 +65,10 @@ async def test_slow_model_times_out_and_falls_back(redis):
     import asyncio
 
     class Slow(Flaky):
-        async def chat(self, model, messages, tools):
+        async def chat(self, model, messages, tools, on_text=None):
             if model == "gpt-5-mini":
                 await asyncio.sleep(5)
-            return await super().chat(model, messages, tools)
+            return await super().chat(model, messages, tools, on_text)
 
     reply = await gateway(Slow(set()), redis).chat(1, MSGS, [])
 
@@ -102,3 +106,80 @@ def test_long_conversations_route_to_the_strongest_model_first():
 def test_cost_uses_the_price_table():
     assert cost_usd("gpt-5-mini", 1_000_000, 1_000_000) == pytest.approx(2.25)
     assert cost_usd("unknown-model", 10, 10) == 0.0
+
+
+class Sink:
+    def __init__(self):
+        self.events = []
+
+    async def text(self, chunk):
+        self.events.append(chunk)
+
+    async def discard(self):
+        self.events.append("<discard>")
+
+
+@pytest.mark.anyio
+async def test_streamed_text_from_a_failed_model_is_discarded(redis):
+    sink = Sink()
+
+    reply = await gateway(Flaky({"gpt-5-mini"}), redis).chat(1, MSGS, [], sink)
+
+    assert reply.content == "ok"
+    assert sink.events == ["half an ans", "<discard>", "ok"]  # the client drops the half
+
+
+@pytest.mark.anyio
+async def test_openai_stream_is_assembled_into_text_and_tool_calls(anyio_backend):
+    """Tool calls arrive in fragments (id and name first, arguments in pieces), and
+    usage only in the last chunk."""
+    from types import SimpleNamespace as NS
+
+    from rushline.agent.gateway import OpenAIProvider
+
+    def chunk(content=None, calls=None, usage=None):
+        choices = [] if usage else [NS(delta=NS(content=content, tool_calls=calls))]
+        return NS(choices=choices, usage=usage)
+
+    def frag(index, id=None, name=None, arguments=None):
+        return NS(index=index, id=id, function=NS(name=name, arguments=arguments))
+
+    chunks = [
+        chunk("Let me "),
+        chunk("check."),
+        chunk(calls=[frag(0, "call_a", "seat_map", '{"show')]),
+        chunk(calls=[frag(0, arguments='_id": 1}'), frag(1, "call_b", "my_bookings", "{}")]),
+        chunk(usage=NS(prompt_tokens=120, completion_tokens=30)),
+    ]
+
+    class Stream:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def __aiter__(self):
+            for c in chunks:
+                yield c
+
+    async def create(**kwargs):
+        assert kwargs["stream"] is True
+        return Stream()
+
+    provider = OpenAIProvider("sk-test", 5)
+    provider.client = NS(chat=NS(completions=NS(create=create)))
+    streamed = []
+
+    async def on_text(text):
+        streamed.append(text)
+
+    reply = await provider.chat("gpt-5-mini", MSGS, [], on_text)
+
+    assert streamed == ["Let me ", "check."]
+    assert reply.content == "Let me check."
+    assert [(c.id, c.name, c.arguments) for c in reply.tool_calls] == [
+        ("call_a", "seat_map", {"show_id": 1}),
+        ("call_b", "my_bookings", {}),
+    ]
+    assert (reply.tokens_in, reply.tokens_out) == (120, 30)

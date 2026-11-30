@@ -130,3 +130,18 @@ def test_show_times_are_given_in_indian_time():
     from rushline.agent.tools import _local_time
 
     assert _local_time("2026-12-01T14:30:00Z") == "Tue 1 Dec, 8:00 pm IST"
+
+
+@pytest.mark.anyio
+async def test_answers_stream_as_deltas_and_a_sent_back_draft_is_dropped(env, policies):
+    run, _, events = await run_with(env, from_memory_then_grounded)
+    types = [t for t, _ in events]
+
+    # The draft streamed, then the check told the client to drop it (`check` comes after).
+    first_check = types.index("check")
+    draft = "".join(d["text"] for t, d in events[:first_check] if t == "delta")
+    assert draft == "Backpacks are probably fine."
+    # The answer that stands streamed in full before run.completed repeats it.
+    last = "".join(d["text"] for t, d in events[first_check:] if t == "delta")
+    assert last == run["output"]
+    assert types.index("delta", first_check) < types.index("run.completed")

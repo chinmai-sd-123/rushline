@@ -20,7 +20,7 @@ from typing import Annotated, TypedDict
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import interrupt
 
-from rushline.agent.gateway import Gateway
+from rushline.agent.gateway import Gateway, TextSink
 from rushline.agent.prompts import SYSTEM_PROMPT
 from rushline.agent.tools import SCHEMAS, ApiClient, as_message, execute
 
@@ -103,8 +103,12 @@ def build_graph(
     max_steps: int,
     conversation_token_budget: int,
     checkpointer,
+    sink: TextSink | None = None,
 ):
-    """Built per run: the API client (with its token) stays in a closure, never in state."""
+    """Built per run: the API client (with its token) stays in a closure, never in state.
+
+    The sink, if given, receives answer text while the model is still writing it.
+    """
 
     async def model(state: AgentState) -> dict:
         used = state.get("tokens_in", 0) + state.get("tokens_out", 0)
@@ -121,6 +125,7 @@ def build_graph(
             user_id,
             [{"role": "system", "content": SYSTEM_PROMPT}, *for_model(state["messages"])],
             SCHEMAS,
+            sink,
         )
         message: dict = {"role": "assistant", "content": reply.content}
         if reply.tool_calls:
