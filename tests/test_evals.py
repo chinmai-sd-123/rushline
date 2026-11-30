@@ -169,5 +169,11 @@ MODELS = [
 @pytest.mark.parametrize("scenario", SCENARIOS, ids=lambda s: s.name)
 async def test_scenario(env, kind, scenario, tmp_path):
     run = await play(env, kind, scenario, tmp_path)
+    failures = await judge(scenario, run)
+    # One line per run, for pass-rate and cost reports (pytest -s).
+    print(
+        f"\nEVAL {kind} {scenario.name} pass={not failures} tokens_in={run['tokens_in']} "
+        f"tokens_out={run['tokens_out']} cost_usd={run['cost_usd']}"
+    )
 
-    assert await judge(scenario, run) == []
+    assert failures == []
