@@ -2,7 +2,7 @@
 
 A thin layer over the REST API with a per-user `mcp` token. It offers no payment tools,
 but that's not what keeps it safe: the API itself refuses mcp tokens for paying,
-approving and cancelling (ADR 004). Payment happens in the chat page or the API.
+approving payments or cancellations (ADR 004). Payment happens in the chat page or the API.
 
     uv run python -m rushline.auth mcp-token asha@example.com   # once
     RUSHLINE_MCP_TOKEN=... uv run python -m rushline.mcp_server  # stdio, for MCP hosts

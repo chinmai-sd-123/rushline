@@ -8,7 +8,7 @@ import json
 
 from rushline.agent.gateway import Gateway
 from rushline.agent.prompts import SYSTEM_PROMPT
-from rushline.agent.tools import SCHEMAS, ApiClient, as_message, execute
+from rushline.agent.tools import APPROVAL_TOOLS, SCHEMAS, ApiClient, as_message, execute
 
 
 async def run_simple(
@@ -40,6 +40,8 @@ async def run_simple(
             messages.append(
                 {"role": "tool", "tool_call_id": call.id, "content": as_message(result)}
             )
-            if call.name == "request_payment_approval" and result["status"] == 201:
+            if call.name in APPROVAL_TOOLS and result["status"] == 201:
+                if call.name == "request_cancellation":
+                    return "Waiting for you to confirm the cancellation.", messages
                 return "Waiting for your approval to pay.", messages
     return "I stopped after too many steps.", messages

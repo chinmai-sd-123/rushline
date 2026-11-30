@@ -138,7 +138,7 @@ Token checks live in one shared FastAPI dependency. Each route declares which ac
 ```
 Auth: JWT bearer token (seeded demo users) with an actor claim:
   user   full access to the user's own data
-  agent  short-lived, tied to one run_id, needs an approval to pay
+  agent  short-lived, tied to one run_id, needs an approval to pay or cancel
   mcp    per user, can browse and manage holds, can't pay, cancel or decide approvals
 
 POST   /auth/dev-token {email}                  local demos only (RUSHLINE_ENABLE_DEV_LOGIN)
@@ -166,7 +166,7 @@ POST   /bookings   user:  {hold_id, payment_token}
        410 hold expired | 402 payment declined | 409 hold not active
        403 agent without a valid approval, or mcp token (agents: phase 2)
 GET    /bookings                                the caller's bookings
-DELETE /bookings/{id}                           204 (soft cancel) | 409 while pending_capture
+DELETE /bookings/{id}                           user only: 204 (soft cancel) | 409 while pending_capture
 
 Any route: 429 rate limited (Retry-After) | 503 pool exhausted or Postgres down (Retry-After)
 
@@ -176,10 +176,12 @@ GET    /runs/{id}                               status, output, tokens, cost (us
 PATCH  /runs/{id} {status, output, usage}       agent token for this run only
 GET    /runs/{id}/stream                        SSE, Last-Event-ID replays missed events; ends at done,
                                                 failed or waiting for approval
-POST   /approvals {hold_id}                     agent only: one hold, amount and expiry from the hold
+POST   /approvals {hold_id} | {booking_id}      agent only: pay for one hold, or cancel one confirmed
+                                                booking. Amount and expiry from the hold or booking
 GET    /runs/{id}/approvals                     the user's approvals for the run
 POST   /runs/{id}/approvals/{aid} {decision, payment_token}
-                                                user token only, resumes the run
+                                                user token only, resumes the run. A token only to
+                                                approve a payment; approving a cancel cancels
 GET    /chat                                    the simple chat page
 ```
 
@@ -205,7 +207,8 @@ outbox           id, event_type, payload, created_at, published_at
 
 conversations    id, user_id, created_at
 agent_runs       id, conversation_id, status, tokens_in, tokens_out, cost_usd
-approvals        id, run_id, hold_id, amount_paise, status, expires_at, used_at, payment_token
+approvals        id, run_id, action (pay | cancel), hold_id or booking_id, amount_paise, status,
+                 expires_at, used_at, payment_token
 policy_chunks    id, venue_id, text, embedding (pgvector), tsv (full-text)
 
 Separate schema and role, no booking access:

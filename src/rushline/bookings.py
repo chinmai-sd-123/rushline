@@ -289,19 +289,29 @@ async def list_bookings(
     return [BookingSummary(**row) for row in rows]
 
 
+async def cancel_confirmed(conn: AsyncConnection, booking_id: int, user_id: int) -> bool:
+    """Inside the caller's transaction: cancel a confirmed booking and free its seats.
+    Shared by this route and a user confirming an agent's cancellation request."""
+    hold_id = await conn.scalar(CANCEL, {"booking_id": booking_id, "user_id": user_id})
+    if hold_id is None:
+        return False
+    await conn.execute(FREE_BOOKED_SEATS, {"hold_id": hold_id})
+    await outbox.add(conn, "booking.cancelled", {"booking_id": booking_id})
+    return True
+
+
 @router.delete("/{booking_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def cancel_booking(
     booking_id: int,
-    principal: Annotated[Principal, Depends(require_actor("user", "agent"))],
+    # Users only. An agent asks for a cancellation approval instead (ADR 004): cancelling
+    # loses money (no automatic refund), so the user must see that and decide.
+    principal: Annotated[Principal, Depends(require_actor("user"))],
     conn: Annotated[AsyncConnection, Depends(get_conn)],
 ) -> Response:
     """Soft cancel: seats go back on sale. Refunds are a non-goal."""
     params = {"booking_id": booking_id, "user_id": principal.user_id}
     async with conn.begin():
-        hold_id = await conn.scalar(CANCEL, params)
-        if hold_id is not None:
-            await conn.execute(FREE_BOOKED_SEATS, {"hold_id": hold_id})
-            await outbox.add(conn, "booking.cancelled", {"booking_id": booking_id})
+        if await cancel_confirmed(conn, booking_id, principal.user_id):
             return Response(status_code=status.HTTP_204_NO_CONTENT)
         current = await conn.scalar(BOOKING_STATUS, params)
     if current is None:

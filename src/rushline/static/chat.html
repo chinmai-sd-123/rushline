@@ -142,6 +142,9 @@
   .approval .actions .primary { width: auto; flex: 1; }
   .approval .actions .ghost { flex: 1; padding: 12px 16px; border-radius: 12px; }
   .approval .result { font-weight: 600; }
+  .approval .warning { color: var(--warn); font-size: 14px; margin: 0 0 14px; }
+  .approval .danger { width: auto; flex: 1; border: 0; border-radius: 12px; padding: 12px 16px; font-weight: 600;
+    background: var(--bad); color: var(--surface); }
   .approval .result.ok { color: var(--ok); } .approval .result.no { color: var(--muted); }
 
   footer {
@@ -220,7 +223,7 @@ const SUGGESTIONS = [
 const STEP_LABELS = {
   list_shows: "Looking up shows", seat_map: "Checking seats", search_policies: "Reading venue policies",
   hold_seats: "Holding seats", release_hold: "Releasing seats", request_payment_approval: "Asking for your approval",
-  pay_for_hold: "Processing payment", my_bookings: "Fetching your bookings", cancel_booking: "Cancelling booking",
+  pay_for_hold: "Processing payment", my_bookings: "Fetching your bookings", request_cancellation: "Asking you to confirm",
 };
 
 const $ = (id) => document.getElementById(id);
@@ -454,7 +457,7 @@ async function follow(runId, lastId, steps) {
       else if (type === "tool_call") { if (live) settle(live.text); addStep(steps, data.name); }
       else if (type === "tool_result") markLastStep(steps, data.status);
       else if (type === "approval_required") {
-        finishSteps(steps, "Waiting for your approval");
+        finishSteps(steps, data.action === "cancel" ? "Waiting for your confirmation" : "Waiting for your approval");
         askApproval(runId, data, lastId);
       } else if (type === "run.completed" || type === "run.failed") {
         finishSteps(steps);
@@ -465,15 +468,19 @@ async function follow(runId, lastId, steps) {
   }
 }
 
+// One card for both decisions the agent can't make alone (ADR 004): paying for a hold,
+// and cancelling a booking. The API checks the decision; this only shows it clearly.
 function askApproval(runId, approval, lastId) {
-  // The payment token goes from you to the API: the agent never sees it (ADR 004).
+  // The payment token goes from you to the API: the agent never sees it.
+  const cancelling = approval.action === "cancel";
   const card = el("div", "approval");
   const rupees = (approval.amount_paise / 100).toLocaleString("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
   const meta = el("div", "meta");
-  card.append(el("div", "label", "Approve payment"), el("div", "amount", rupees), meta);
+  card.append(el("div", "label", cancelling ? "Cancel booking" : "Approve payment"), el("div", "amount", rupees), meta);
+  if (cancelling) card.append(el("div", "warning", "Not refunded automatically. The seats go back on sale."));
   const actions = el("div", "actions");
-  const approve = el("button", "primary", "Approve & pay");
-  const decline = el("button", "ghost", "Decline");
+  const approve = el("button", cancelling ? "danger" : "primary", cancelling ? "Cancel booking" : "Approve & pay");
+  const decline = el("button", "ghost", cancelling ? "Keep booking" : "Decline");
   actions.append(approve, decline);
   card.append(actions);
   $("thread").append(card);
@@ -482,8 +489,12 @@ function askApproval(runId, approval, lastId) {
   const expires = new Date(approval.expires_at);
   const tick = () => {
     const left = Math.max(0, Math.round((expires - Date.now()) / 1000));
-    meta.textContent = `Hold #${approval.hold_id} · expires in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
-    if (left === 0) { clearInterval(timer); actions.remove(); meta.textContent = "This hold expired."; setBusy(false); }
+    const clock = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+    meta.textContent = cancelling ? `Booking #${approval.booking_id} · decide within ${clock}` : `Hold #${approval.hold_id} · expires in ${clock}`;
+    if (left === 0) {
+      clearInterval(timer); actions.remove(); setBusy(false);
+      meta.textContent = cancelling ? "This request expired. Nothing changed." : "This hold expired.";
+    }
   };
   const timer = setInterval(tick, 1000); tick();
 
@@ -491,11 +502,14 @@ function askApproval(runId, approval, lastId) {
     clearInterval(timer);
     approve.disabled = decline.disabled = true;
     // tok_ok is the mock provider's always-approved demo token; a real app would collect a card here.
-    const body = decision === "approve" ? { decision, payment_token: "tok_ok" } : { decision };
+    const body = decision === "approve" && !cancelling ? { decision, payment_token: "tok_ok" } : { decision };
     const r = await api(`/runs/${runId}/approvals/${approval.approval_id}`, { method: "POST", body: JSON.stringify(body) });
     actions.remove();
+    const outcome = cancelling
+      ? (decision === "approve" ? "Booking cancelled" : "Kept · nothing changed")
+      : (decision === "approve" ? "Approved" : "Declined · seats released");
     const result = el("div", `result ${decision === "approve" ? "ok" : "no"}`,
-      !r.ok ? "Couldn't record that. The hold may have expired." : decision === "approve" ? "Approved" : "Declined · seats released");
+      r.ok ? outcome : `Couldn't record that. ${cancelling ? "The booking may have changed." : "The hold may have expired."}`);
     card.append(result);
     if (r.ok) follow(runId, lastId, newSteps()); else setBusy(false);
   };

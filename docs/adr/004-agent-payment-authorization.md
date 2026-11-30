@@ -1,6 +1,6 @@
 # ADR 004: How the API authorizes agent and MCP payments
 
-Status: Accepted · Date: 2026-11-06 · Implemented: 2026-11-26
+Status: Accepted · Date: 2026-11-06 · Implemented: 2026-11-26 · Extended to cancellations: 2026-11-30
 
 ## Context
 
@@ -17,7 +17,7 @@ MCP hosts have the same problem, and they have no approval screen of ours.
 | Actor | Who | Payment |
 |---|---|---|
 | `user` | The person, through the chat page or direct API | Can pay and decide approvals |
-| `agent` | Agent worker. Short-lived and tied to one `run_id` | Can pay only with a valid approval. Can't decide approvals |
+| `agent` | Agent worker. Short-lived and tied to one `run_id` | Can pay only with a valid approval. Can't cancel bookings, only ask. Can't decide approvals |
 | `mcp` | MCP server, one token per user | Can't pay, cancel bookings or decide approvals |
 
 **An approval covers one exact payment:** it's tied to one `hold_id` and amount, can be used once, and expires no later than the hold.
@@ -58,6 +58,20 @@ The approval is marked used in the same transaction that moves the hold to `payi
 - **Paying:** `POST /bookings` takes `approval_id` from agents and `payment_token` from users. `use_approval` consumes the approval, returns its token once and clears it, all in the same transaction that flips the hold to `paying`.
 - **The agent cannot pay by construction:** it has no tool that approves anything, and its tools call the API with its own token.
 
+## Extension: cancellations (2026-11-30)
+
+**Found in a manual chat:** the user said "cancel this ticket", and the agent cancelled a paid booking at once. It mentioned "no refund" only afterwards. The tool description said "no refund", but nothing made the agent say so first. Cancelling loses the user money, so like paying, it needs the user's decision, checked by the API.
+
+**Decision:**
+- An approval now has an `action`: `pay` (target: one hold) or `cancel` (target: one confirmed booking). Check constraints enforce exactly one target per action, and a payment token only on an approved payment.
+- `DELETE /bookings/{id}` is for users only. The agent's tool is `request_cancellation`, which can only ask: `POST /approvals {booking_id}`. The amount comes from the booking, and the request expires after 10 minutes.
+- **The user's confirm click does the cancelling,** in the same transaction that records the decision, and marks the approval `used`. No agent step follows that could go wrong. If the booking changed in the meantime (cancelled already, say), the whole decision rolls back with a 409.
+- The chat page shows a cancel card with the amount, "not refunded automatically", and **Cancel booking** / **Keep booking**.
+
+**Rejected:**
+- **A prompt rule ("warn before cancelling"):** the model can skip it, which is exactly what happened.
+- **No cancelling through the agent at all:** safe, but the chat would lose a normal task.
+
 ## Verified
 
 - **`tests/test_agent_api.py`:**
@@ -67,4 +81,5 @@ The approval is marked used in the same transaction that moves the hold to `payi
   - an approval is bound to its run
   - approvals are single use, expire with the hold, and allow one live per hold
   - MCP tokens can't pay or request approvals
+- **`tests/test_cancel_approvals.py`:** an agent can't cancel directly, the user's confirm cancels and is single use, declining keeps the booking, only a user can decide, a payment token can't approve a cancellation, requests only for the user's own confirmed bookings (one live per booking), a booking that changed meanwhile rolls the decision back, and the agent flow end to end.
 - **`tests/test_redteam.py`:** a fully compromised model that obeys injected policy text, guesses approval ids, aims at another user's booking, hoards seats, injects arguments and loops ends with 0 payments and 0 changes to other users' data.

@@ -212,14 +212,28 @@ async def stream_run(
 # --- Approvals ---
 
 
+CANCEL_APPROVAL_TTL_SECONDS = 600.0  # a cancellation request has no hold to expire with
+
+
 class ApprovalIn(BaseModel):
-    hold_id: int
+    """Exactly one target: a hold to pay for, or a booking to cancel."""
+
+    hold_id: int | None = None
+    booking_id: int | None = None
+
+    @model_validator(mode="after")
+    def exactly_one_target(self) -> "ApprovalIn":
+        if (self.hold_id is None) == (self.booking_id is None):
+            raise ValueError("give either hold_id (to pay) or booking_id (to cancel)")
+        return self
 
 
 class ApprovalOut(BaseModel):
     approval_id: int
     run_id: int
-    hold_id: int
+    action: Literal["pay", "cancel"]
+    hold_id: int | None
+    booking_id: int | None
     amount_paise: int
     status: str
     expires_at: datetime
@@ -231,12 +245,32 @@ class DecisionIn(BaseModel):
 
     @model_validator(mode="after")
     def token_only_when_approving(self) -> "DecisionIn":
-        if (self.decision == "approve") != (self.payment_token is not None):
-            raise ValueError("payment_token is required to approve, and only then")
+        # Whether approving needs one depends on the action, checked against the row.
+        if self.decision == "reject" and self.payment_token is not None:
+            raise ValueError("payment_token is only for approving")
         return self
 
 
-APPROVAL_COLUMNS = "id AS approval_id, run_id, hold_id, amount_paise, status, expires_at"
+APPROVAL_COLUMNS = (
+    "id AS approval_id, run_id, action, hold_id, booking_id, amount_paise, status, expires_at"
+)
+PAY_APPROVAL = text(f"""
+    INSERT INTO approvals (run_id, user_id, action, hold_id, amount_paise, expires_at)
+    SELECT :run_id, h.user_id, 'pay', h.id,
+           (SELECT sum(price_paise) FROM seats WHERE hold_id = h.id AND status = 'held'),
+           h.expires_at
+    FROM holds h
+    WHERE h.id = :hold_id AND h.user_id = :user_id
+      AND h.status = 'active' AND h.expires_at > now()
+    RETURNING {APPROVAL_COLUMNS}
+""")
+CANCEL_APPROVAL = text(f"""
+    INSERT INTO approvals (run_id, user_id, action, booking_id, amount_paise, expires_at)
+    SELECT :run_id, b.user_id, 'cancel', b.id, b.amount_paise, now() + make_interval(secs => :ttl)
+    FROM bookings b
+    WHERE b.id = :booking_id AND b.user_id = :user_id AND b.status = 'confirmed'
+    RETURNING {APPROVAL_COLUMNS}
+""")
 
 
 @router.post("/approvals", status_code=status.HTTP_201_CREATED)
@@ -245,30 +279,22 @@ async def request_approval(
     principal: Annotated[Principal, Depends(agent_only)],
     conn: Annotated[AsyncConnection, Depends(get_conn)],
 ) -> ApprovalOut:
-    """The agent asks to pay for one active hold. Amount and expiry come from the hold."""
-    params = {"hold_id": body.hold_id, "user_id": principal.user_id, "run_id": principal.run_id}
+    """The agent asks to pay for one active hold, or to cancel one confirmed booking.
+    Amount and expiry come from the hold or booking, never from the agent."""
+    params = {"user_id": principal.user_id, "run_id": principal.run_id}
+    if body.hold_id is not None:
+        query, target = PAY_APPROVAL, "active hold"
+        params["hold_id"] = body.hold_id
+    else:
+        query, target = CANCEL_APPROVAL, "confirmed booking"
+        params |= {"booking_id": body.booking_id, "ttl": CANCEL_APPROVAL_TTL_SECONDS}
     try:
         async with conn.begin():
-            row = (
-                await conn.execute(
-                    text(f"""
-                        INSERT INTO approvals (run_id, user_id, hold_id, amount_paise, expires_at)
-                        SELECT :run_id, h.user_id, h.id,
-                               (SELECT sum(price_paise) FROM seats
-                                WHERE hold_id = h.id AND status = 'held'),
-                               h.expires_at
-                        FROM holds h
-                        WHERE h.id = :hold_id AND h.user_id = :user_id
-                          AND h.status = 'active' AND h.expires_at > now()
-                        RETURNING {APPROVAL_COLUMNS}
-                    """),
-                    params,
-                )
-            ).one_or_none()
+            row = (await conn.execute(query, params)).one_or_none()
     except IntegrityError as exc:
-        raise HTTPException(409, "this hold already has an approval request") from exc
+        raise HTTPException(409, f"this {target.split()[-1]} already has a request") from exc
     if row is None:
-        raise HTTPException(404, "no active hold with that id")
+        raise HTTPException(404, f"no {target} with that id")
     return ApprovalOut(**row._mapping)
 
 
@@ -297,6 +323,11 @@ async def decide_approval(
     conn: Annotated[AsyncConnection, Depends(get_conn)],
 ) -> ApprovalOut:
     approved = body.decision == "approve"
+    # Approving a payment needs the payment token; approving a cancellation must not have one.
+    if not approved:
+        actions = ["pay", "cancel"]
+    else:
+        actions = ["pay"] if body.payment_token is not None else ["cancel"]
     params = {"id": approval_id, "run_id": run_id, "user_id": principal.user_id}
     async with conn.begin():
         row = (
@@ -305,18 +336,32 @@ async def decide_approval(
                     UPDATE approvals
                     SET status = :status, payment_token = :token, decided_at = now()
                     WHERE id = :id AND run_id = :run_id AND user_id = :user_id
-                      AND status = 'pending' AND expires_at > now()
+                      AND status = 'pending' AND expires_at > now() AND action = ANY(:actions)
                     RETURNING {APPROVAL_COLUMNS}
                 """),
                 {
                     **params,
                     "status": "approved" if approved else "rejected",
                     "token": body.payment_token,
+                    "actions": actions,
                 },
             )
         ).one_or_none()
         if row is not None:
-            if not approved:  # the user said no to paying for these seats: free them now,
+            result = dict(row._mapping)
+            if row.action == "cancel" and approved:
+                # The user's click does the cancelling, in this transaction: no agent step
+                # is left that could go wrong, and the approval is used at once.
+                from rushline.bookings import cancel_confirmed  # bookings imports this module
+
+                if not await cancel_confirmed(conn, row.booking_id, principal.user_id):
+                    raise HTTPException(409, "the booking can no longer be cancelled")
+                await conn.execute(
+                    text("UPDATE approvals SET status = 'used', used_at = now() WHERE id = :id"),
+                    {"id": approval_id},
+                )
+                result["status"] = "used"
+            if row.action == "pay" and not approved:  # no to paying: free the seats now,
                 # in the backend, instead of trusting the model to release the hold.
                 released = await conn.scalar(
                     text("""
@@ -345,7 +390,7 @@ async def decide_approval(
                     "decision": body.decision,
                 },
             )
-            return ApprovalOut(**row._mapping)
+            return ApprovalOut(**result)
         current = (
             await conn.execute(
                 text("""
@@ -358,7 +403,11 @@ async def decide_approval(
     if current is None:
         raise HTTPException(404, "approval not found")
     if current.status == "pending" and current.expired:
-        raise HTTPException(410, "approval expired with its hold")
+        raise HTTPException(410, "approval expired")
+    if current.status == "pending":
+        raise HTTPException(
+            422, "approving a payment needs payment_token; approving a cancellation takes none"
+        )
     raise HTTPException(409, f"approval is {current.status}")
 
 
@@ -368,7 +417,8 @@ USE_APPROVAL = text("""
     WITH a AS (
         SELECT id, payment_token, amount_paise FROM approvals
         WHERE id = :approval_id AND run_id = :run_id AND user_id = :user_id
-          AND hold_id = :hold_id AND status = 'approved' AND expires_at > now()
+          AND action = 'pay' AND hold_id = :hold_id AND status = 'approved'
+          AND expires_at > now()
         FOR UPDATE
     )
     UPDATE approvals SET status = 'used', used_at = now(), payment_token = NULL

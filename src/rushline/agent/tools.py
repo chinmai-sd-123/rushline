@@ -137,8 +137,8 @@ async def _my_bookings(api: ApiClient, args: dict, call_id: str) -> dict:
     return await api.call("GET", "/bookings")
 
 
-async def _cancel_booking(api: ApiClient, args: dict, call_id: str) -> dict:
-    return await api.call("DELETE", f"/bookings/{int(args['booking_id'])}")
+async def _request_cancellation(api: ApiClient, args: dict, call_id: str) -> dict:
+    return await api.call("POST", "/approvals", json_body={"booking_id": int(args["booking_id"])})
 
 
 TOOLS = [
@@ -187,12 +187,16 @@ TOOLS = [
     ),
     Tool("my_bookings", "The user's bookings and their status.", _schema({}, []), _my_bookings),
     Tool(
-        "cancel_booking",
-        "Cancel one of the user's confirmed bookings. Seats go back on sale; no refund.",
+        "request_cancellation",
+        "Ask the user to confirm cancelling one of their confirmed bookings. The run pauses "
+        "until they decide; if they confirm, the booking is cancelled for you. Cancelled "
+        "bookings are not refunded automatically.",
         _schema({"booking_id": _INT}, ["booking_id"]),
-        _cancel_booking,
+        _request_cancellation,
     ),
 ]
+# Tools whose 201 pauses the run until the user decides (ADR 004).
+APPROVAL_TOOLS = {"request_payment_approval", "request_cancellation"}
 BY_NAME = {tool.name: tool for tool in TOOLS}
 SCHEMAS = [
     {

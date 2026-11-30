@@ -22,7 +22,7 @@ from langgraph.types import interrupt
 
 from rushline.agent.gateway import Gateway, TextSink
 from rushline.agent.prompts import SYSTEM_PROMPT
-from rushline.agent.tools import SCHEMAS, ApiClient, as_message, execute
+from rushline.agent.tools import APPROVAL_TOOLS, SCHEMAS, ApiClient, as_message, execute
 
 CITATION = re.compile(r"\[([^\[\]]+? § [^\[\]]+?)\]")  # [Doc § Section]
 
@@ -154,7 +154,7 @@ def build_graph(
             except json.JSONDecodeError:
                 args = {}
             result = await execute(api, name, args, f"run{run_id}-{call['id']}")
-            if name == "request_payment_approval" and result["status"] == 201:
+            if name in APPROVAL_TOOLS and result["status"] == 201:
                 pending = result["body"]
             results.append(
                 {"role": "tool", "tool_call_id": call["id"], "content": as_message(result)}
@@ -165,10 +165,18 @@ def build_graph(
         approval = state["pending_approval"]
         decision = interrupt(approval)  # the run pauses here until the user decides
         verb = "approved" if decision == "approve" else "rejected"
-        note = (
-            f"The user {verb} payment approval {approval['approval_id']} "
-            f"for hold {approval['hold_id']}."
-        )
+        if approval.get("action") == "cancel":
+            outcome = (
+                "It is now cancelled and its seats are back on sale."
+                if decision == "approve"
+                else "It stays confirmed."
+            )
+            note = f"The user {verb} cancelling booking {approval['booking_id']}. {outcome}"
+        else:
+            note = (
+                f"The user {verb} payment approval {approval['approval_id']} "
+                f"for hold {approval['hold_id']}."
+            )
         return {"messages": [{"role": "system", "content": note}], "pending_approval": None}
 
     async def check_answer(state: AgentState) -> dict:
