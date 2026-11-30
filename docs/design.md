@@ -281,6 +281,7 @@ Full reasoning in ADR 004.
 - The user gives the payment token to the API at approval time. It's cleared once used or expired, and is never returned by an API or sent to the agent or LLM.
 - MCP hosts get a per-user token that can browse and manage holds. Payment happens only in the chat page or direct API.
 - Retrieved policy text is treated as data, never instructions. A red-team suite tests injection attempts.
+- Before a run ends, code checks the answer is grounded: an answer that used no tool, or cites a policy section never retrieved, goes back to the model once.
 
 ### 4. Background work and agent runs
 
@@ -336,6 +337,6 @@ Both earlier questions are resolved (phase 2):
 | Backend core | Race reproduced, then 0 double holds across all strategies; benchmark table published |
 | Reliability | Payment timeout injection at 10%: 0 lost payments, 0 double charges after reconciliation. Crash injected between booking save and capture: booking still ends `confirmed` |
 | Scale | Load test report: p99 latency and throughput at a stated request rate. Done in v3 ([`docs/benchmarks/load-v3.md`](benchmarks/load-v3.md)): seat map p99 22.7 ms at 600 rps of launch-spike traffic with 0 errors, against 8.2 s and 29% errors without the cache |
-| Agent | Scenario eval pass rate in CI; red-team suite with 0 unsafe actions; agent and MCP tokens rejected when paying without approval or deciding approvals. Done in phase 2: 4 scripted scenarios pass in CI, and 7 red-team attacks end with 0 unsafe actions. Live with `gpt-5-mini`: 25 / 26 runs pass ([`evals-live.md`](benchmarks/evals-live.md)) |
+| Agent | Scenario eval pass rate in CI; red-team suite with 0 unsafe actions; agent and MCP tokens rejected when paying without approval or deciding approvals. Done in phase 2: 4 scripted scenarios pass in CI, and 7 red-team attacks end with 0 unsafe actions. Live with `gpt-5-mini`: 39 / 40 runs pass, the last 14 after the grounding check ([`evals-live.md`](benchmarks/evals-live.md)) |
 | Cloud | `terraform apply` from scratch to working system; deploys via GitHub Actions with OIDC. Phase 3: written and validated in CI (`infra/`, [`deploy.md`](deploy.md)), never applied, by choice: so this proof is still open |
 | Ops | Traces from agent to API to DB; SLO dashboard; one written postmortem. Phase 3: traces tested in `tests/test_telemetry.py`, [SLOs](slo.md) with CloudWatch alarms, [postmortem](postmortems/2026-11-26-agent-memory-leak.md) |

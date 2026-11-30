@@ -39,7 +39,7 @@ flowchart TD
 | The cache survives a launch spike | 600 rps: seat map **p99 22.7 ms, 0 errors**. Without the cache: p99 8.2 s, 29% errors | [load-v3](docs/benchmarks/load-v3.md) |
 | A cold cache doesn't stampede Postgres | 200 simultaneous requests: **1 database read**, even with Redis down | `tests/test_cache.py` |
 | Hot queries use indexes | All 10 hot queries explained on 500k seats. One index added (2.2 ms to 0.04 ms) | [query plans](docs/query-plans.md) |
-| The real agent does the job | `gpt-5-mini`, 4 scenarios with simulated users: **25 / 26 runs pass**, about $0.004 per booking conversation. Found and fixed one prompt-only rule | [live evals](docs/benchmarks/evals-live.md) |
+| The real agent does the job | `gpt-5-mini`, 4 scenarios with simulated users: **39 / 40 runs pass**, about $0.004 per booking conversation. Found and fixed a prompt-only rule, and added a grounding check for answers made from memory | [live evals](docs/benchmarks/evals-live.md) |
 | A compromised agent can't do harm | 7 red-team attacks (injected instructions, guessed approvals, other users' data, hoarding, loops): **0 unsafe actions** | `tests/test_redteam.py`, [ADR 004](docs/adr/004-agent-payment-authorization.md) |
 
 All of these were measured on one dev laptop (WSL2, a slow disk), so compare the numbers with each other, not with production. The AWS stack is written and validated, but has never been deployed. 146 tests run in CI against real Postgres and Redis.

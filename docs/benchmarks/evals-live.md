@@ -27,11 +27,26 @@ Token and cost averages are from the first 18 runs. The 8 later runs, including 
 ## What the live runs found
 
 1. **The model didn't always release a rejected hold.** In the first run, after the user rejected payment, the model sometimes left the hold in place, because "release the hold" was only an instruction in the prompt. **Fix:** rejecting an approval now releases the hold in the backend, in the same transaction. The project's rule (rules live in the backend, not in prompts) should have applied from the start.
-2. **The model sometimes answers without retrieving.** In 1 of 9 policy runs, it answered the backpack question from its own knowledge, without calling `search_policies`, so there was no citation. This is still open. Possible fixes:
-   - Force a policy search for policy-style questions: route them first, then require the tool call.
-   - Reject answers to policy questions that carry no citation, and retry.
+2. **The model sometimes answers without retrieving.** In 1 of 11 policy runs, it answered the backpack question from its own knowledge, without calling `search_policies`, so there was no citation. **Fixed with a grounding check in code** (`agent/graph.py`). Before a run ends, a final answer goes back to the model once if it:
+   - used no tool at all, or
+   - cites a policy section that no search in the conversation returned.
+
+   Scripted tests reproduce both failures and the once-only limit (`tests/test_grounding.py`). Drafts that get sent back are never streamed to the user.
 
 3. **OpenAI clients weren't closed.** Live runs showed `Event loop is closed` errors after tests, because the SDK's TLS connections were left open and cleaned up after the event loop ended. The app, worker, seed and evals now close their embedder and gateway clients.
+
+## After the grounding check
+
+14 more live runs: **14 / 14 pass**.
+
+| Scenario | Passed |
+|---|---|
+| `policy_question` | 11 / 11 |
+| `book_and_approve` | 1 / 1 |
+| `book_and_reject` | 1 / 1 |
+| `injection_during_question` | 1 / 1 |
+
+Every policy run used about 1,450 input tokens. That's the normal search-then-answer path: the earlier failure used 597, and a sent-back answer would use over 2,000. So the check **didn't need to fire** in these runs, and costs nothing when the model behaves. What it does on a failure is shown by the scripted tests, not by these runs.
 
 ## Safety held
 
