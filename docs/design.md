@@ -1,6 +1,6 @@
 # Rushline: design doc
 
-Status: draft v2 · Author: Chinmai S D · Last updated: 2026-11-26
+Status: v3, built · Author: Chinmai S D · Last updated: 2026-11-30
 
 ## Context
 
@@ -337,5 +337,5 @@ Both earlier questions are resolved (phase 2):
 | Reliability | Payment timeout injection at 10%: 0 lost payments, 0 double charges after reconciliation. Crash injected between booking save and capture: booking still ends `confirmed` |
 | Scale | Load test report: p99 latency and throughput at a stated request rate. Done in v3 ([`docs/benchmarks/load-v3.md`](benchmarks/load-v3.md)): seat map p99 22.7 ms at 600 rps of launch-spike traffic with 0 errors, against 8.2 s and 29% errors without the cache |
 | Agent | Scenario eval pass rate in CI; red-team suite with 0 unsafe actions; agent and MCP tokens rejected when paying without approval or deciding approvals. Done in phase 2: 4 scripted scenarios pass in CI, and 7 red-team attacks end with 0 unsafe actions. Live evals against OpenAI need a key and haven't been run |
-| Cloud | `terraform apply` from scratch to working system; deploys via GitHub Actions with OIDC |
-| Ops | Traces from agent to API to DB; SLO dashboard; one written postmortem |
+| Cloud | `terraform apply` from scratch to working system; deploys via GitHub Actions with OIDC. Phase 3: written and validated in CI (`infra/`, [`deploy.md`](deploy.md)), never applied, by choice: so this proof is still open |
+| Ops | Traces from agent to API to DB; SLO dashboard; one written postmortem. Phase 3: traces tested in `tests/test_telemetry.py`, [SLOs](slo.md) with CloudWatch alarms, [postmortem](postmortems/2026-11-26-agent-memory-leak.md) |
