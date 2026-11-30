@@ -42,7 +42,7 @@ flowchart TD
 | The real agent does the job | `gpt-5-mini`, 4 scenarios with simulated users: **39 / 40 runs pass**, about $0.004 per booking conversation. Found and fixed a prompt-only rule, and added a grounding check for answers made from memory | [live evals](docs/benchmarks/evals-live.md) |
 | A compromised agent can't do harm | 7 red-team attacks (injected instructions, guessed approvals, other users' data, hoarding, loops): **0 unsafe actions** | `tests/test_redteam.py`, [ADR 004](docs/adr/004-agent-payment-authorization.md) |
 
-All of these were measured on one dev laptop (WSL2, a slow disk), so compare the numbers with each other, not with production. The AWS stack is written and validated, but has never been deployed. 174 tests run in CI against real Postgres and Redis.
+All of these were measured on one dev laptop (WSL2, a slow disk), so compare the numbers with each other, not with production. The AWS stack was first deployed on 2026-11-30: API latency at the load balancer was p50 2 ms, p99 58 ms under light traffic ([deploy notes](docs/deploy.md#first-deploy-2026-11-30)). 176 tests run in CI against real Postgres and Redis.
 
 ## Run it locally
 
@@ -80,7 +80,7 @@ curl -s -X POST localhost:8000/bookings -H "Authorization: Bearer $TOKEN" -H "Id
 ## Tests and benchmarks
 
 ```bash
-uv run pytest                                  # 174 tests, separate rushline_test database
+uv run pytest                                  # 176 tests, separate rushline_test database
 uv run ruff check . && uv run ruff format --check .
 uv run python bench/holds.py --trials 5        # locking strategies
 uv run python bench/payments.py --timeout-rate 0.1
@@ -94,7 +94,7 @@ RUSHLINE_LIVE_EVALS=1 uv run pytest tests/test_evals.py -k openai -v   # real mo
 
 **Terraform for AWS** is in `infra/`: a VPC without a NAT gateway, ECS Fargate, RDS, ElastiCache, SQS with a DLQ, Secrets Manager, ECR and an ALB, plus SLO alarms and a budget alarm.
 
-**Deploys** use GitHub Actions with OIDC, so no AWS keys are stored anywhere. The stack is validated in CI but not applied. See [docs/deploy.md](docs/deploy.md), including a cost estimate. Operations are covered by [SLOs](docs/slo.md), OpenTelemetry traces from the agent through the API to SQL, and one [postmortem](docs/postmortems/2026-11-26-agent-memory-leak.md).
+**Deploys** use GitHub Actions with OIDC, so no AWS keys are stored anywhere. The stack is validated in CI and was first applied by hand on 2026-11-30; the deploy found five problems the validation couldn't. See [docs/deploy.md](docs/deploy.md), including a cost estimate. Operations are covered by [SLOs](docs/slo.md), OpenTelemetry traces from the agent through the API to SQL, and one [postmortem](docs/postmortems/2026-11-26-agent-memory-leak.md).
 
 ## Layout
 

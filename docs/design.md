@@ -174,8 +174,13 @@ POST   /conversations                           201 {conversation_id}
 POST   /conversations/{id}/messages {text}      202 {run_id}   (run + outbox row in one transaction)
 GET    /runs/{id}                               status, output, tokens, cost (user, or its own agent)
 PATCH  /runs/{id} {status, output, usage}       agent token for this run only
+GET    /conversations/{id}/runs                 the conversation so far (owner only): reload-safe chat
 GET    /runs/{id}/stream                        SSE, Last-Event-ID replays missed events; ends at done,
-                                                failed or waiting for approval
+                                                failed or waiting for approval. Events: run.started,
+                                                tool_call, tool_result, delta (answer text as the model
+                                                writes it), draft.discard and check (drop the streamed
+                                                draft), message, approval_required, run.completed,
+                                                run.failed
 POST   /approvals {hold_id} | {booking_id}      agent only: pay for one hold, or cancel one confirmed
                                                 booking. Amount and expiry from the hold or booking
 GET    /runs/{id}/approvals                     the user's approvals for the run
@@ -340,6 +345,6 @@ Both earlier questions are resolved (phase 2):
 | Backend core | Race reproduced, then 0 double holds across all strategies; benchmark table published |
 | Reliability | Payment timeout injection at 10%: 0 lost payments, 0 double charges after reconciliation. Crash injected between booking save and capture: booking still ends `confirmed` |
 | Scale | Load test report: p99 latency and throughput at a stated request rate. Done in v3 ([`docs/benchmarks/load-v3.md`](benchmarks/load-v3.md)): seat map p99 22.7 ms at 600 rps of launch-spike traffic with 0 errors, against 8.2 s and 29% errors without the cache |
-| Agent | Scenario eval pass rate in CI; red-team suite with 0 unsafe actions; agent and MCP tokens rejected when paying without approval or deciding approvals. Done in phase 2: 4 scripted scenarios pass in CI, and 7 red-team attacks end with 0 unsafe actions. Live with `gpt-5-mini`: 39 / 40 runs pass, the last 14 after the grounding check ([`evals-live.md`](benchmarks/evals-live.md)) |
-| Cloud | `terraform apply` from scratch to working system; deploys via GitHub Actions with OIDC. Phase 3: written and validated in CI (`infra/`, [`deploy.md`](deploy.md)), never applied, by choice: so this proof is still open |
+| Agent | Scenario eval pass rate in CI; red-team suite with 0 unsafe actions; agent and MCP tokens rejected when paying without approval or deciding approvals. Done in phase 2: 4 scripted scenarios pass in CI, and 7 red-team attacks end with 0 unsafe actions. Live with `gpt-5-mini`: 39 / 40 runs pass, the last 14 after the grounding check; later 5 scenarios including `asks_for_email`, 10 / 10 at `reasoning_effort=low` ([`evals-live.md`](benchmarks/evals-live.md)) |
+| Cloud | `terraform apply` from scratch to working system; deploys via GitHub Actions with OIDC. First applied by hand on 2026-11-30: working system, API p50 2 ms and p99 58 ms at the load balancer under light traffic ([`deploy.md`](deploy.md#first-deploy-2026-11-30)). Still open: a deploy through the GitHub workflow, and a load test on AWS |
 | Ops | Traces from agent to API to DB; SLO dashboard; one written postmortem. Phase 3: traces tested in `tests/test_telemetry.py`, [SLOs](slo.md) with CloudWatch alarms, [postmortem](postmortems/2026-11-26-agent-memory-leak.md) |
