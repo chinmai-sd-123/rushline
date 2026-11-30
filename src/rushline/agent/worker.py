@@ -93,7 +93,9 @@ def failure_message(exc: Exception) -> str:
 def make_gateway(settings: Settings, redis: Redis | None) -> Gateway:
     if settings.openai_api_key is not None:
         provider = OpenAIProvider(
-            settings.openai_api_key.get_secret_value(), settings.llm_timeout_seconds
+            settings.openai_api_key.get_secret_value(),
+            settings.llm_timeout_seconds,
+            settings.llm_reasoning_effort,
         )
         models = settings.llm_models
     else:  # offline: explain what's missing instead of failing mysteriously

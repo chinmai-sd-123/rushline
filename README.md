@@ -42,7 +42,7 @@ flowchart TD
 | The real agent does the job | `gpt-5-mini`, 4 scenarios with simulated users: **39 / 40 runs pass**, about $0.004 per booking conversation. Found and fixed a prompt-only rule, and added a grounding check for answers made from memory | [live evals](docs/benchmarks/evals-live.md) |
 | A compromised agent can't do harm | 7 red-team attacks (injected instructions, guessed approvals, other users' data, hoarding, loops): **0 unsafe actions** | `tests/test_redteam.py`, [ADR 004](docs/adr/004-agent-payment-authorization.md) |
 
-All of these were measured on one dev laptop (WSL2, a slow disk), so compare the numbers with each other, not with production. The AWS stack is written and validated, but has never been deployed. 168 tests run in CI against real Postgres and Redis.
+All of these were measured on one dev laptop (WSL2, a slow disk), so compare the numbers with each other, not with production. The AWS stack is written and validated, but has never been deployed. 174 tests run in CI against real Postgres and Redis.
 
 ## Run it locally
 
@@ -80,7 +80,7 @@ curl -s -X POST localhost:8000/bookings -H "Authorization: Bearer $TOKEN" -H "Id
 ## Tests and benchmarks
 
 ```bash
-uv run pytest                                  # 168 tests, separate rushline_test database
+uv run pytest                                  # 174 tests, separate rushline_test database
 uv run ruff check . && uv run ruff format --check .
 uv run python bench/holds.py --trials 5        # locking strategies
 uv run python bench/payments.py --timeout-rate 0.1

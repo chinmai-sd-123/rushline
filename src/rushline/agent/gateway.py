@@ -81,12 +81,17 @@ def cost_usd(model: str, tokens_in: int, tokens_out: int) -> float:
     return (tokens_in * price_in + tokens_out * price_out) / 1_000_000
 
 
+REASONING_MODELS = ("gpt-5", "o1", "o3", "o4")  # accept reasoning_effort; others reject it
+
+
 class OpenAIProvider:
-    def __init__(self, api_key: str, timeout_seconds: float):
+    def __init__(self, api_key: str, timeout_seconds: float, reasoning_effort: str | None = None):
         from openai import AsyncOpenAI  # imported here so tests never need the SDK configured
 
         # Retries are the gateway's job (it can switch models), so the SDK doesn't retry.
         self.client = AsyncOpenAI(api_key=api_key, timeout=timeout_seconds, max_retries=0)
+        # Reasoning models think before writing anything: less effort, sooner first word.
+        self.reasoning_effort = reasoning_effort
 
     async def aclose(self) -> None:
         await self.client.close()
@@ -96,12 +101,16 @@ class OpenAIProvider:
     ) -> LLMReply:
         """Always streamed: text is passed on as it arrives, tool calls are assembled from
         their fragments, and usage comes in the last chunk (include_usage)."""
+        extra = {}
+        if self.reasoning_effort and model.startswith(REASONING_MODELS):
+            extra["reasoning_effort"] = self.reasoning_effort
         stream = await self.client.chat.completions.create(
             model=model,
             messages=messages,
             tools=tools or None,
             stream=True,
             stream_options={"include_usage": True},
+            **extra,
         )
         parts: list[str] = []
         calls: dict[int, dict] = {}  # by index: id and name come first, arguments in pieces

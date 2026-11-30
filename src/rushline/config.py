@@ -45,6 +45,9 @@ class Settings(BaseSettings):
     openai_api_key: SecretStr | None = None
     llm_models: list[str] = ["gpt-5-mini", "gpt-4.1-mini"]  # cheapest first, then fallbacks
     llm_timeout_seconds: float = Field(default=30, gt=0)
+    # Reasoning models (gpt-5*) think before writing. "low": first word 2.1s -> 1.5s (p50) and
+    # 10/10 live evals; "minimal" was faster but skipped a step (docs/benchmarks/evals-live.md).
+    llm_reasoning_effort: Literal["minimal", "low", "medium", "high"] | None = "low"
     llm_daily_tokens_per_user: int = Field(default=200_000, gt=0)
     conversation_token_budget: int = Field(default=50_000, gt=0)  # hard cap (design)
     run_max_steps: int = Field(default=12, gt=0)  # model calls per run
