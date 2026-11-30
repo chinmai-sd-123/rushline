@@ -1,0 +1,44 @@
+name: Deploy
+
+# Manual only: the AWS stack exists only while it's applied (design: destroy when idle).
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write # GitHub OIDC: short-lived AWS credentials, no stored keys
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false # never stop a deploy halfway
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }} # terraform output deploy_role_arn
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2.1.7
+
+      - name: Build and push the image
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/rushline:${{ github.sha }}
+        run: |
+          docker build -t "$IMAGE" .
+          docker push "$IMAGE"
+
+      - name: Migrate, then roll every service
+        env:
+          IMAGE: ${{ steps.ecr.outputs.registry }}/rushline:${{ github.sha }}
+          CLUSTER: ${{ vars.ECS_CLUSTER }}
+          SUBNETS: ${{ vars.ECS_SUBNETS }} # comma separated, from terraform output migrate_network
+          SECURITY_GROUP: ${{ vars.ECS_SECURITY_GROUP }}
+        run: infra/deploy.sh
