@@ -2,106 +2,448 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Rushline chat</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Rushline</title>
 <style>
-  :root { font-family: system-ui, sans-serif; color-scheme: light dark; }
-  body { max-width: 720px; margin: 0 auto; padding: 16px; }
-  #log { border: 1px solid #8884; border-radius: 8px; padding: 12px; min-height: 320px; }
-  .user { font-weight: 600; margin-top: 12px; }
-  .event { color: #888; font-size: 0.85em; }
-  .agent { margin: 6px 0 12px; white-space: pre-wrap; }
-  .approval { border: 1px solid #c80; border-radius: 8px; padding: 10px; margin: 8px 0; }
-  form { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
-  input { flex: 1; min-width: 0; padding: 8px; }
-  button { padding: 8px 12px; }
+  /* Neutral, flat palette (no gradients). Dark mode follows the system setting. */
+  :root {
+    --bg: #fafaf9; --surface: #ffffff; --raised: #f4f4f2; --line: #e7e5e2;
+    --text: #1c1b19; --muted: #6f6c67; --faint: #a19d97;
+    --accent: #1f3b2d; --accent-text: #ffffff; --accent-soft: #e8efe9;
+    --ok: #2f6b47; --warn: #9a5b13; --bad: #a33a2f;
+    --radius: 14px; --shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 4px 16px rgb(0 0 0 / 0.04);
+    color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #121211; --surface: #1a1a19; --raised: #222220; --line: #2e2d2b;
+      --text: #ecebe8; --muted: #a29f99; --faint: #6c6a65;
+      --accent: #cfe3d4; --accent-text: #11201a; --accent-soft: #1f2a23;
+      --ok: #7fc398; --warn: #e0a95a; --bad: #e58a7f;
+      --shadow: 0 1px 2px rgb(0 0 0 / 0.3);
+      color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 15px/1.55 ui-sans-serif, -apple-system, "Segoe UI", Inter, Roboto, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  button { font: inherit; cursor: pointer; }
+  button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
+  .wordmark { font-weight: 650; letter-spacing: -0.02em; font-size: 17px; }
+  .wordmark span { color: var(--faint); font-weight: 500; }
+
+  /* Sign in */
+  .signin { min-height: 100%; display: grid; place-items: center; padding: 24px; }
+  .card {
+    width: min(400px, 100%); background: var(--surface); border: 1px solid var(--line);
+    border-radius: 20px; padding: 32px; box-shadow: var(--shadow);
+  }
+  .card h1 { font-size: 22px; letter-spacing: -0.02em; margin: 18px 0 6px; font-weight: 600; }
+  .card p { margin: 0 0 22px; color: var(--muted); }
+  .users { display: grid; gap: 8px; margin-bottom: 18px; }
+  .user-option {
+    display: flex; align-items: center; gap: 12px; width: 100%; text-align: left;
+    padding: 12px 14px; border-radius: 12px; border: 1px solid var(--line);
+    background: var(--surface); color: var(--text);
+  }
+  .user-option:hover { background: var(--raised); }
+  .user-option[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+  .avatar {
+    width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center;
+    background: var(--raised); color: var(--muted); font-weight: 600; font-size: 13px; flex: none;
+  }
+  .user-option small { display: block; color: var(--muted); font-size: 13px; }
+  .primary {
+    width: 100%; border: 0; border-radius: 12px; padding: 12px 16px;
+    background: var(--accent); color: var(--accent-text); font-weight: 600;
+  }
+  .primary:disabled { opacity: 0.5; cursor: default; }
+  .note { margin-top: 14px; font-size: 13px; color: var(--faint); text-align: center; }
+  .error { color: var(--bad); font-size: 14px; margin-top: 12px; }
+
+  /* App shell */
+  .app { height: 100%; display: grid; grid-template-rows: auto 1fr auto; }
+  header {
+    display: flex; align-items: center; gap: 12px; padding: 14px 20px;
+    padding-top: max(14px, env(safe-area-inset-top));
+    border-bottom: 1px solid var(--line); background: var(--surface);
+  }
+  header .spacer { flex: 1; }
+  .who { color: var(--muted); font-size: 14px; }
+  .ghost {
+    border: 1px solid var(--line); background: var(--surface); color: var(--text);
+    border-radius: 10px; padding: 7px 12px; font-size: 14px;
+  }
+  .ghost:hover { background: var(--raised); }
+  main { overflow-y: auto; scroll-behavior: smooth; }
+  .thread { max-width: 760px; margin: 0 auto; padding: 28px 20px 12px; }
+
+  .empty { text-align: center; padding: 64px 0 24px; }
+  .empty h2 { font-size: 24px; letter-spacing: -0.02em; font-weight: 600; margin: 0 0 8px; }
+  .empty p { color: var(--muted); margin: 0 0 28px; }
+  .suggestions { display: flex; flex-wrap: wrap; gap: 8px; justify-content: center; }
+  .chip {
+    border: 1px solid var(--line); background: var(--surface); color: var(--text);
+    padding: 8px 14px; border-radius: 999px; font-size: 14px;
+  }
+  .chip:hover { background: var(--raised); }
+
+  .msg { display: flex; margin: 14px 0; }
+  .msg.user { justify-content: flex-end; }
+  .bubble { max-width: 85%; padding: 11px 15px; border-radius: var(--radius); }
+  .user .bubble { background: var(--accent); color: var(--accent-text); border-bottom-right-radius: 4px; }
+  .agent .bubble {
+    background: var(--surface); border: 1px solid var(--line); border-bottom-left-radius: 4px;
+    box-shadow: var(--shadow);
+  }
+  .bubble p { margin: 0 0 8px; } .bubble p:last-child { margin: 0; }
+  .bubble ul { margin: 4px 0 8px; padding-left: 20px; }
+  .bubble code { font-size: 13px; background: var(--raised); padding: 1px 5px; border-radius: 6px; }
+  .cite {
+    display: inline-block; font-size: 12px; color: var(--muted); background: var(--raised);
+    border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; margin: 0 2px;
+    white-space: nowrap;
+  }
+
+  .steps { margin: 6px 0 6px 2px; color: var(--muted); font-size: 13px; }
+  .steps summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 8px; }
+  .steps summary::-webkit-details-marker { display: none; }
+  .steps ol { margin: 6px 0 0; padding-left: 20px; }
+  .steps li { margin: 2px 0; }
+  .steps li.bad { color: var(--warn); }
+  .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex: none; }
+  .working .dot { animation: pulse 1.2s ease-in-out infinite; background: var(--accent); }
+  @keyframes pulse { 50% { opacity: 0.25; } }
+  @media (prefers-reduced-motion: reduce) { .working .dot { animation: none; } }
+
+  .approval {
+    border: 1px solid var(--line); background: var(--surface); border-radius: 16px;
+    padding: 18px; margin: 14px 0; box-shadow: var(--shadow); max-width: 420px;
+  }
+  .approval .label { font-size: 12px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+  .approval .amount { font-size: 30px; font-weight: 650; letter-spacing: -0.02em; margin: 2px 0 4px; }
+  .approval .meta { color: var(--muted); font-size: 14px; margin-bottom: 16px; }
+  .approval .actions { display: flex; gap: 8px; }
+  .approval .actions .primary { width: auto; flex: 1; }
+  .approval .actions .ghost { flex: 1; padding: 12px 16px; border-radius: 12px; }
+  .approval .result { font-weight: 600; }
+  .approval .result.ok { color: var(--ok); } .approval .result.no { color: var(--muted); }
+
+  footer {
+    border-top: 1px solid var(--line); background: var(--surface);
+    padding: 14px 20px max(14px, env(safe-area-inset-bottom));
+  }
+  .composer { max-width: 760px; margin: 0 auto; display: flex; gap: 10px; align-items: flex-end; }
+  textarea {
+    flex: 1; resize: none; min-height: 46px; max-height: 160px; padding: 12px 14px;
+    border: 1px solid var(--line); border-radius: 12px; background: var(--bg); color: var(--text);
+    font: inherit;
+  }
+  .send { width: auto; min-height: 46px; padding: 0 18px; }
+  .hint { max-width: 760px; margin: 8px auto 0; font-size: 12px; color: var(--faint); }
+  @media (max-width: 560px) {
+    .who, .wordmark span { display: none; }
+    header, footer { padding-left: 16px; padding-right: 16px; }
+    .thread { padding: 20px 16px 8px; }
+    .bubble { max-width: 92%; }
+  }
 </style>
 </head>
 <body>
-<h1>Rushline</h1>
-<form id="login">
-  <input id="email" value="asha@example.com" aria-label="Email">
-  <button>Log in (demo)</button>
-</form>
-<div id="log" aria-live="polite"></div>
-<form id="send" hidden>
-  <input id="text" placeholder="e.g. Book 2 seats for Tatkal Tuesday" aria-label="Message">
-  <button>Send</button>
-</form>
+
+<!-- Sign in -->
+<section class="signin" id="signin">
+  <div class="card">
+    <div class="wordmark">Rushline <span>/ tickets</span></div>
+    <h1>Sign in</h1>
+    <p>Pick a demo account to chat with the booking assistant.</p>
+    <div class="users" id="users" role="group" aria-label="Demo accounts"></div>
+    <button class="primary" id="signin-btn" disabled>Continue</button>
+    <div class="error" id="signin-error" hidden></div>
+    <div class="note">Local demo · payments use a mock provider</div>
+  </div>
+</section>
+
+<!-- Chat -->
+<section class="app" id="app" hidden>
+  <header>
+    <div class="wordmark">Rushline <span>/ assistant</span></div>
+    <div class="spacer"></div>
+    <div class="who" id="who"></div>
+    <button class="ghost" id="new-chat">New chat</button>
+    <button class="ghost" id="sign-out">Sign out</button>
+  </header>
+  <main id="scroller">
+    <div class="thread" id="thread" aria-live="polite"></div>
+  </main>
+  <footer>
+    <form class="composer" id="composer">
+      <textarea id="input" rows="1" placeholder="Ask about shows, seats or venue rules…" aria-label="Message"></textarea>
+      <button class="primary send" id="send">Send</button>
+    </form>
+    <div class="hint">The assistant can hold seats for you. It always asks before paying.</div>
+  </footer>
+</section>
+
 <script>
-// No framework: log in, send a message, follow the run's SSE stream, decide approvals.
-// EventSource can't send an Authorization header, so the stream is read with fetch.
-let token = null, conversation = null;
-const log = document.getElementById("log");
-const api = (path, opts = {}) => fetch(path, {
-  ...opts, headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}`, ...opts.headers },
-});
-const add = (cls, text) => {
-  const el = document.createElement("div"); el.className = cls; el.textContent = text;
-  log.append(el); el.scrollIntoView(); return el;
+// Plain JS, no build step. The run's live events come over SSE, read with fetch because
+// EventSource can't send an Authorization header. Reconnects resume with Last-Event-ID.
+
+const USERS = [
+  { email: "asha@example.com", name: "Asha" },
+  { email: "ravi@example.com", name: "Ravi" },
+  { email: "meera@example.com", name: "Meera" },
+];
+const SUGGESTIONS = [
+  "What shows are on this week?",
+  "Book 2 seats in row A for Tatkal Tuesday",
+  "Can I bring a backpack?",
+  "Show my bookings",
+];
+const STEP_LABELS = {
+  list_shows: "Looking up shows", seat_map: "Checking seats", search_policies: "Reading venue policies",
+  hold_seats: "Holding seats", release_hold: "Releasing seats", request_payment_approval: "Asking for your approval",
+  pay_for_hold: "Processing payment", my_bookings: "Fetching your bookings", cancel_booking: "Cancelling booking",
 };
 
-document.getElementById("login").onsubmit = async (e) => {
-  e.preventDefault();
+const $ = (id) => document.getElementById(id);
+const state = { token: null, user: null, conversation: null, busy: false };
+
+// ---------- helpers ----------
+const api = (path, opts = {}) => fetch(path, {
+  ...opts,
+  headers: { "Content-Type": "application/json", Authorization: `Bearer ${state.token}`, ...opts.headers },
+});
+const el = (tag, cls, text) => {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+};
+const scrollDown = () => { $("scroller").scrollTop = $("scroller").scrollHeight; };
+const escapeHtml = (s) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+// Small, safe formatting: escape first, then bold, code, lists and [Doc § Section] citations.
+function format(text) {
+  const inline = (s) => escapeHtml(s)
+    .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\[([^\[\]]+? § [^\[\]]+?)\]/g, '<span class="cite" title="Venue policy">$1</span>');
+  const blocks = [];
+  let list = null;
+  for (const line of text.split("\n")) {
+    const item = line.match(/^\s*(?:[-*•]|\d+\.)\s+(.*)/);
+    if (item) { (list ??= []).push(`<li>${inline(item[1])}</li>`); continue; }
+    if (list) { blocks.push(`<ul>${list.join("")}</ul>`); list = null; }
+    if (line.trim()) blocks.push(`<p>${inline(line)}</p>`);
+  }
+  if (list) blocks.push(`<ul>${list.join("")}</ul>`);
+  return blocks.join("");
+}
+
+function addMessage(role, text) {
+  $("thread").querySelector(".empty")?.remove();
+  const row = el("div", `msg ${role}`);
+  const bubble = el("div", "bubble");
+  if (role === "agent") bubble.innerHTML = format(text); else bubble.textContent = text;
+  row.append(bubble);
+  $("thread").append(row);
+  scrollDown();
+}
+
+function setBusy(busy) {
+  state.busy = busy;
+  $("send").disabled = busy;
+  $("input").disabled = busy;
+  if (!busy) $("input").focus();
+}
+
+// ---------- sign in ----------
+let chosen = null;
+for (const u of USERS) {
+  const b = el("button", "user-option");
+  b.setAttribute("aria-pressed", "false");
+  b.append(el("span", "avatar", u.name[0]));
+  const label = el("span");
+  label.append(el("span", null, u.name), el("small", null, u.email));
+  b.append(label);
+  b.onclick = () => {
+    chosen = u;
+    for (const other of $("users").children) other.setAttribute("aria-pressed", String(other === b));
+    $("signin-btn").disabled = false;
+  };
+  $("users").append(b);
+}
+
+$("signin-btn").onclick = async () => {
+  $("signin-error").hidden = true;
   const r = await fetch("/auth/dev-token", {
     method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email: document.getElementById("email").value }),
+    body: JSON.stringify({ email: chosen.email }),
   });
-  if (!r.ok) return add("event", "Login failed (is RUSHLINE_ENABLE_DEV_LOGIN on?)");
-  token = (await r.json()).access_token;
-  conversation = (await (await api("/conversations", { method: "POST" })).json()).conversation_id;
-  document.getElementById("login").hidden = true;
-  document.getElementById("send").hidden = false;
-  add("event", "Logged in. Ask about shows, seats or venue policies.");
+  if (!r.ok) {
+    $("signin-error").textContent = "Sign-in failed. Is RUSHLINE_ENABLE_DEV_LOGIN=true and the seed loaded?";
+    $("signin-error").hidden = false;
+    return;
+  }
+  state.token = (await r.json()).access_token;
+  state.user = chosen;
+  $("who").textContent = chosen.email;
+  $("signin").hidden = true;
+  $("app").hidden = false;
+  await newChat();
 };
 
-document.getElementById("send").onsubmit = async (e) => {
-  e.preventDefault();
-  const input = document.getElementById("text");
-  const text = input.value.trim(); if (!text) return;
-  input.value = ""; add("user", text);
-  const r = await api(`/conversations/${conversation}/messages`, { method: "POST", body: JSON.stringify({ text }) });
-  follow((await r.json()).run_id, null);
+$("sign-out").onclick = () => {
+  Object.assign(state, { token: null, user: null, conversation: null });
+  $("app").hidden = true;
+  $("signin").hidden = false;
 };
 
-async function follow(runId, lastId) {
+// ---------- chat ----------
+async function newChat() {
+  const r = await api("/conversations", { method: "POST" });
+  state.conversation = (await r.json()).conversation_id;
+  const empty = el("div", "empty");
+  empty.append(el("h2", null, `Hi ${state.user.name}, where to?`),
+               el("p", null, "Find a show, pick seats, or ask about venue rules."));
+  const chips = el("div", "suggestions");
+  for (const s of SUGGESTIONS) {
+    const c = el("button", "chip", s);
+    c.onclick = () => send(s);
+    chips.append(c);
+  }
+  empty.append(chips);
+  $("thread").replaceChildren(empty);
+  setBusy(false);
+}
+$("new-chat").onclick = () => { if (!state.busy) newChat(); };
+
+async function send(text) {
+  text = text.trim();
+  if (!text || state.busy) return;
+  addMessage("user", text);
+  $("input").value = ""; resize();
+  setBusy(true);
+  const r = await api(`/conversations/${state.conversation}/messages`, {
+    method: "POST", body: JSON.stringify({ text }),
+  });
+  if (!r.ok) {
+    addMessage("agent", r.status === 429 ? "You're sending messages too quickly. Try again in a minute." : "Something went wrong sending that.");
+    return setBusy(false);
+  }
+  follow((await r.json()).run_id, null, newSteps());
+}
+
+$("composer").onsubmit = (e) => { e.preventDefault(); send($("input").value); };
+$("input").addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send($("input").value); }
+});
+const resize = () => { const t = $("input"); t.style.height = "auto"; t.style.height = `${Math.min(t.scrollHeight, 160)}px`; };
+$("input").addEventListener("input", resize);
+
+// A quiet, collapsible list of what the agent is doing.
+function newSteps() {
+  const box = el("details", "steps working");
+  const summary = el("summary");
+  const label = el("span", null, "Thinking");
+  summary.append(el("span", "dot"), label);
+  const list = el("ol");
+  box.append(summary, list);
+  $("thread").append(box);
+  scrollDown();
+  return { box, label, list, count: 0 };
+}
+function addStep(steps, name) {
+  steps.count += 1;
+  const text = STEP_LABELS[name] || name;
+  steps.label.textContent = text;
+  steps.list.append(el("li", null, text));
+  scrollDown();
+}
+function markLastStep(steps, status) {
+  const last = steps.list.lastElementChild;
+  if (last && status >= 400) last.classList.add("bad");
+}
+function finishSteps(steps, text) {
+  steps.box.classList.remove("working");
+  if (steps.count === 0) return steps.box.remove();
+  steps.label.textContent = text ?? `Done · ${steps.count} step${steps.count > 1 ? "s" : ""}`;
+}
+
+async function follow(runId, lastId, steps) {
   const r = await api(`/runs/${runId}/stream`, { headers: lastId ? { "Last-Event-ID": lastId } : {} });
   const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
   let buffer = "";
   for (;;) {
-    const { value, done } = await reader.read(); if (done) return;
+    const { value, done } = await reader.read();
+    if (done) return;
     buffer += value;
     let cut;
     while ((cut = buffer.indexOf("\n\n")) >= 0) {
       const block = buffer.slice(0, cut); buffer = buffer.slice(cut + 2);
       const field = (name) => (block.match(new RegExp(`^${name}: (.*)$`, "m")) || [])[1];
-      const type = field("event"); if (!type) continue;  // keep-alive comment
+      const type = field("event");
+      if (!type) continue; // keep-alive comment
       lastId = field("id");
       const data = JSON.parse(field("data"));
-      if (type === "message" || type === "run.completed" || type === "run.failed") {
-        if (data.content || data.output) add("agent", data.content || data.output);
-      } else if (type === "approval_required") {
+      if (type === "tool_call") addStep(steps, data.name);
+      else if (type === "tool_result") markLastStep(steps, data.status);
+      else if (type === "message") addMessage("agent", data.content);
+      else if (type === "approval_required") {
+        finishSteps(steps, "Waiting for your approval");
         askApproval(runId, data, lastId);
-      } else {
-        add("event", `${type}${data.name ? ": " + data.name : ""}${data.status ? " → " + data.status : ""}`);
+      } else if (type === "run.completed" || type === "run.failed") {
+        finishSteps(steps);
+        addMessage("agent", data.output || "Done.");
+        setBusy(false);
       }
     }
   }
 }
 
 function askApproval(runId, approval, lastId) {
-  // The payment token goes from the user to the API: the agent never sees it (ADR 004).
-  const box = add("approval", `Pay ₹${approval.amount_paise / 100} for hold ${approval.hold_id}? `);
+  // The payment token goes from you to the API: the agent never sees it (ADR 004).
+  const card = el("div", "approval");
+  const rupees = (approval.amount_paise / 100).toLocaleString("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
+  const meta = el("div", "meta");
+  card.append(el("div", "label", "Approve payment"), el("div", "amount", rupees), meta);
+  const actions = el("div", "actions");
+  const approve = el("button", "primary", "Approve & pay");
+  const decline = el("button", "ghost", "Decline");
+  actions.append(approve, decline);
+  card.append(actions);
+  $("thread").append(card);
+  scrollDown();
+
+  const expires = new Date(approval.expires_at);
+  const tick = () => {
+    const left = Math.max(0, Math.round((expires - Date.now()) / 1000));
+    meta.textContent = `Hold #${approval.hold_id} · expires in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`;
+    if (left === 0) { clearInterval(timer); actions.remove(); meta.textContent = "This hold expired."; setBusy(false); }
+  };
+  const timer = setInterval(tick, 1000); tick();
+
   const decide = async (decision) => {
+    clearInterval(timer);
+    approve.disabled = decline.disabled = true;
     // tok_ok is the mock provider's always-approved demo token; a real app would collect a card here.
     const body = decision === "approve" ? { decision, payment_token: "tok_ok" } : { decision };
-    await api(`/runs/${runId}/approvals/${approval.approval_id}`, { method: "POST", body: JSON.stringify(body) });
-    box.textContent = decision === "approve" ? "Approved." : "Rejected.";
-    follow(runId, lastId);
+    const r = await api(`/runs/${runId}/approvals/${approval.approval_id}`, { method: "POST", body: JSON.stringify(body) });
+    actions.remove();
+    const result = el("div", `result ${decision === "approve" ? "ok" : "no"}`,
+      !r.ok ? "Couldn't record that. The hold may have expired." : decision === "approve" ? "Approved" : "Declined · seats released");
+    card.append(result);
+    if (r.ok) follow(runId, lastId, newSteps()); else setBusy(false);
   };
-  for (const d of ["approve", "reject"]) {
-    const b = document.createElement("button"); b.textContent = d; b.onclick = () => decide(d); box.append(b);
-  }
+  approve.onclick = () => decide("approve");
+  decline.onclick = () => decide("reject");
 }
 </script>
 </body>
