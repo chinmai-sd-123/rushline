@@ -12,18 +12,6 @@ from rushline.policies import chunk_markdown, ingest
 POLICY_DIR = Path(__file__).resolve().parents[1] / "data" / "policies"
 
 
-@pytest.fixture
-def policies(db):
-    async def go():
-        engine = create_async_engine(os.environ["RUSHLINE_DATABASE_URL"], poolclass=NullPool)
-        async with engine.begin() as conn:
-            count = await ingest(conn, HashEmbedder(), POLICY_DIR)
-        await engine.dispose()
-        return count
-
-    return asyncio.run(go())
-
-
 def search(client, auth, q, **params):
     response = client.get("/policies/search", params={"q": q, **params}, headers=auth())
     assert response.status_code == 200, response.text

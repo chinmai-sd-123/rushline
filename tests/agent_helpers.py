@@ -1,18 +1,41 @@
 """Shared pieces for agent tests: the in-process app, scripted models and run helpers."""
 
+import asyncio
 import json
+import os
+from pathlib import Path
 
 import httpx2
 import pytest
 from helpers import aquery
 from redis.asyncio import Redis
+from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.pool import NullPool
 
 from rushline.agent import worker
 from rushline.agent.gateway import LLMReply, ToolCall
 from rushline.auth import create_token
 from rushline.config import Settings
+from rushline.embeddings import HashEmbedder
 from rushline.main import app
+from rushline.policies import ingest
 from rushline.queue import Job
+
+POLICY_DIR = Path(__file__).resolve().parents[1] / "data" / "policies"
+
+
+@pytest.fixture
+def policies(db):
+    """The sample venue policies, embedded offline. Returns the number of sections."""
+
+    async def go():
+        engine = create_async_engine(os.environ["RUSHLINE_DATABASE_URL"], poolclass=NullPool)
+        async with engine.begin() as conn:
+            count = await ingest(conn, HashEmbedder(), POLICY_DIR)
+        await engine.dispose()
+        return count
+
+    return asyncio.run(go())
 
 
 @pytest.fixture

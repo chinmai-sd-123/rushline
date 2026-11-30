@@ -111,7 +111,11 @@ async def _handle(
         config = {"configurable": {"thread_id": thread_id}}
         before = (await graph.aget_state(config)).values
         if job.type == "run.queued":
-            graph_input: Any = {"messages": [{"role": "user", "content": run["input"]}], "steps": 0}
+            graph_input: Any = {
+                "messages": [{"role": "user", "content": run["input"]}],
+                "steps": 0,
+                "guard_used": False,
+            }
         else:  # run.resume: carry on from the interrupt with the user's decision
             graph_input = Command(resume=job.payload["decision"])
 
@@ -153,10 +157,15 @@ async def _handle(
 async def _emit_update(redis: Redis, run_id: int, node: str, data: Any) -> None:
     if node == "model" and data:
         message = data["messages"][-1]
+        # Only commentary that comes with tool calls is streamed as it happens. A final
+        # answer arrives once, in run.completed, after the grounding check: a draft it
+        # sends back is never shown.
+        if message.get("tool_calls") and message.get("content"):
+            await emit(redis, run_id, "message", {"content": message["content"]})
         for call in message.get("tool_calls", []):
             await emit(redis, run_id, "tool_call", {"name": call["function"]["name"]})
-        if message.get("content"):
-            await emit(redis, run_id, "message", {"content": message["content"]})
+    elif node == "check_answer":
+        await emit(redis, run_id, "check", {"note": "answer sent back for grounding"})
     elif node == "tools" and data:
         for result in data["messages"]:
             await emit(

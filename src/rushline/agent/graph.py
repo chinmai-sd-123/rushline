@@ -1,7 +1,11 @@
 """The agent as a LangGraph graph, with checkpoints and a human approval interrupt.
 
-    model -> tools -> model ... -> END
+    model -> tools -> model ... -> check_answer? -> END
                   \\-> wait_for_user (interrupt) -> model
+
+Before a final answer ends the run, a grounding check (code, not prompt) sends it back
+to the model once if it used no tool at all, or cites a policy section it never
+retrieved. Live evals showed the model sometimes answering policy questions from memory.
 
 wait_for_user holds nothing but the interrupt: LangGraph re-runs a whole node on resume,
 so any side effect in that node would happen twice. The approval request itself is made
@@ -10,6 +14,7 @@ in the tools node, which is checkpointed before the pause.
 
 import json
 import operator
+import re
 from typing import Annotated, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -19,6 +24,47 @@ from rushline.agent.gateway import Gateway
 from rushline.agent.prompts import SYSTEM_PROMPT
 from rushline.agent.tools import SCHEMAS, ApiClient, as_message, execute
 
+CITATION = re.compile(r"\[([^\[\]]+? § [^\[\]]+?)\]")  # [Doc § Section]
+
+
+def _current_turn(messages: list[dict]) -> list[dict]:
+    """Messages since the user's latest message: what the agent did for this request."""
+    for i in range(len(messages) - 1, -1, -1):
+        if messages[i]["role"] == "user":
+            return messages[i + 1 :]
+    return messages
+
+
+def _retrieved_citations(messages: list[dict]) -> set[str]:
+    found = set()
+    for m in messages:
+        if m["role"] != "tool":
+            continue
+        body = json.loads(m["content"]).get("body")
+        if isinstance(body, dict):
+            found.update(e["citation"] for e in body.get("excerpts", []))
+    return found
+
+
+def grounding_problem(messages: list[dict]) -> str | None:
+    """Why the final answer can't be trusted as is, or None. Pure code: no model call."""
+    turn = _current_turn(messages)
+    cited = set(CITATION.findall(turn[-1].get("content") or ""))
+    invented = cited - _retrieved_citations(messages)
+    if invented:
+        return (
+            f"Your answer cites {sorted(invented)}, which no search_policies result in this "
+            "conversation contains. Cite only excerpts you retrieved: search first if needed, "
+            "then answer again."
+        )
+    if not any(m["role"] == "tool" for m in turn) and not cited:
+        return (
+            "You answered without using any tool. If the question is about venue rules or "
+            "policies, call search_policies and cite what you use. If it isn't, give the same "
+            "answer again."
+        )
+    return None
+
 
 class AgentState(TypedDict):
     messages: Annotated[list[dict], operator.add]  # OpenAI-format chat messages
@@ -27,6 +73,7 @@ class AgentState(TypedDict):
     tokens_out: int
     cost_usd: float
     steps: int  # model calls in the current run
+    guard_used: bool  # the grounding check sends an answer back at most once per run
 
 
 def build_graph(
@@ -45,7 +92,7 @@ def build_graph(
         over_budget = used >= conversation_token_budget
         if state.get("steps", 0) >= max_steps or over_budget:
             stop = "I've hit my limit for this request. Please try a simpler request."
-            return {"messages": [{"role": "assistant", "content": stop}]}
+            return {"messages": [{"role": "assistant", "content": stop}], "guard_used": True}
         reply = await gateway.chat(
             user_id, [{"role": "system", "content": SYSTEM_PROMPT}, *state["messages"]], SCHEMAS
         )
@@ -93,8 +140,16 @@ def build_graph(
         )
         return {"messages": [{"role": "system", "content": note}], "pending_approval": None}
 
+    async def check_answer(state: AgentState) -> dict:
+        problem = grounding_problem(state["messages"])
+        return {"messages": [{"role": "system", "content": problem}], "guard_used": True}
+
     def after_model(state: AgentState) -> str:
-        return "tools" if state["messages"][-1].get("tool_calls") else END
+        if state["messages"][-1].get("tool_calls"):
+            return "tools"
+        if not state.get("guard_used") and grounding_problem(state["messages"]):
+            return "check_answer"
+        return END
 
     def after_tools(state: AgentState) -> str:
         return "wait_for_user" if state.get("pending_approval") else "model"
@@ -103,8 +158,10 @@ def build_graph(
     graph.add_node("model", model)
     graph.add_node("tools", tools)
     graph.add_node("wait_for_user", wait_for_user)
+    graph.add_node("check_answer", check_answer)
     graph.add_edge(START, "model")
-    graph.add_conditional_edges("model", after_model, ["tools", END])
+    graph.add_conditional_edges("model", after_model, ["tools", "check_answer", END])
+    graph.add_edge("check_answer", "model")
     graph.add_conditional_edges("tools", after_tools, ["wait_for_user", "model"])
     graph.add_edge("wait_for_user", "model")
     return graph.compile(checkpointer=checkpointer)
