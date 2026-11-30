@@ -1,6 +1,7 @@
 """Demo data for local runs and tests. Wipes existing data first."""
 
 import asyncio
+import os
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -111,11 +112,20 @@ async def load_demo_data(conn: AsyncConnection) -> None:
     )
 
 
+def check_host(host: str | None, allowed: str | None) -> None:
+    """Seeding wipes the database. A remote one only when its exact host is named
+    (RUSHLINE_SEED_ALLOW_HOST), e.g. a fresh demo database in AWS."""
+    if host in LOCAL_HOSTS or (allowed and host == allowed):
+        return
+    raise SystemExit(
+        f"Refusing to seed a non-local database (host: {host}). This wipes it: to go ahead, "
+        "set RUSHLINE_SEED_ALLOW_HOST to exactly that host."
+    )
+
+
 async def seed() -> None:
     settings = Settings()
-    host = make_url(settings.database_url).host
-    if host not in LOCAL_HOSTS:  # never wipe a remote database
-        raise SystemExit(f"Refusing to seed a non-local database (host: {host})")
+    check_host(make_url(settings.database_url).host, os.environ.get("RUSHLINE_SEED_ALLOW_HOST"))
 
     from rushline.policies import ingest  # policies imports the API layer; keep seed light
 

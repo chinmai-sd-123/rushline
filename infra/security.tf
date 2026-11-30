@@ -36,6 +36,15 @@ resource "aws_vpc_security_group_ingress_rule" "api_from_alb" {
   ip_protocol                  = "tcp"
 }
 
+# The agent calls the REST API like any client, through Service Connect (inside the VPC).
+resource "aws_vpc_security_group_ingress_rule" "api_from_agent" {
+  security_group_id            = aws_security_group.task["api"].id
+  referenced_security_group_id = aws_security_group.task["agent"].id
+  from_port                    = 8000
+  to_port                      = 8000
+  ip_protocol                  = "tcp"
+}
+
 resource "aws_vpc_security_group_ingress_rule" "mockpay_from_backend" {
   for_each                     = toset(["api", "worker"])
   security_group_id            = aws_security_group.task["mockpay"].id

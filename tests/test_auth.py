@@ -60,3 +60,15 @@ def test_rejects_agent_token_without_run_id(client, auth):
 
 def test_rejects_unknown_actor(client, auth):
     assert client.get("/auth/me", headers=auth(1, "admin")).status_code == 401
+
+
+def test_seed_wipes_a_remote_database_only_when_its_host_is_named():
+    import pytest
+
+    from rushline.seed import check_host
+
+    check_host("localhost", None)
+    check_host("db.example.rds.amazonaws.com", "db.example.rds.amazonaws.com")
+    for allowed in (None, "", "other.rds.amazonaws.com"):
+        with pytest.raises(SystemExit):
+            check_host("db.example.rds.amazonaws.com", allowed)

@@ -9,7 +9,11 @@ locals {
     { name = "RUSHLINE_SQS_QUEUE_URL", value = aws_sqs_queue.agent_jobs.url },
     { name = "RUSHLINE_PAYMENT_URL", value = "http://mockpay:8001" }, # Service Connect name
     { name = "RUSHLINE_API_URL", value = "http://api:8000" },
+    { name = "RUSHLINE_ENABLE_DEV_LOGIN", value = tostring(var.enable_dev_login) },
   ]
+  # The API embeds policy search queries, the agent calls the model, and the seed embeds
+  # the policies: all three need the key, or searches compare different embeddings.
+  openai_key = { name = "RUSHLINE_OPENAI_API_KEY", valueFrom = "${local.app_secret}:OPENAI_API_KEY::" }
   common_secrets = [
     { name = "RUSHLINE_DATABASE_PASSWORD", valueFrom = "${local.db_secret}:password::" },
     { name = "RUSHLINE_JWT_SECRET", valueFrom = "${local.app_secret}:JWT_SECRET::" },
@@ -20,7 +24,7 @@ locals {
       cpu     = 512, memory = 1024, port = 8000
       command = null # the image default: uvicorn
       env     = []
-      secrets = []
+      secrets = [local.openai_key]
     }
     worker = {
       cpu     = 256, memory = 512, port = null
@@ -33,7 +37,7 @@ locals {
       command = ["python", "-m", "rushline.agent.worker"]
       env     = [{ name = "RUSHLINE_AGENT_DATABASE_URL", value = "postgresql://rushline_agent:from-secret@${aws_db_instance.main.address}:5432/${var.project}" }]
       secrets = [
-        { name = "RUSHLINE_OPENAI_API_KEY", valueFrom = "${local.app_secret}:OPENAI_API_KEY::" },
+        local.openai_key,
         { name = "RUSHLINE_AGENT_DATABASE_PASSWORD", valueFrom = "${local.app_secret}:AGENT_DB_PASSWORD::" },
       ]
     }
@@ -121,6 +125,7 @@ resource "aws_ecs_task_definition" "migrate" {
     essential   = true
     environment = local.common_env
     secrets = concat(local.common_secrets, [
+      local.openai_key, # for a one-off seed run (command override)
       { name = "RUSHLINE_AGENT_DATABASE_PASSWORD", valueFrom = "${local.app_secret}:AGENT_DB_PASSWORD::" },
     ])
     logConfiguration = {

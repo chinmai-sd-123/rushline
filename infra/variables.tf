@@ -25,6 +25,12 @@ variable "image_tag" {
   default     = "latest"
 }
 
+variable "enable_dev_login" {
+  description = "Demo only: lets anyone sign in as a seeded user. Payments are mock."
+  type        = bool
+  default     = false
+}
+
 variable "monthly_budget_usd" {
   type    = number
   default = 30
